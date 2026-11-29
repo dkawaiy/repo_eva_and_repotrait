@@ -9,7 +9,8 @@ from typing import Set, List
 import networkx as nx
 from loguru import logger
 
-from utils import remove_cycle
+from utils import LangEnum, remove_cycle
+from .cpp_public_api import enrich_public_headers
 from . import ClazzDef
 from .metric import Metric, EvaContext, FuncDef, FieldDef, is_test_path
 
@@ -34,6 +35,8 @@ class CParser(Metric):
             f'[CParser] callgraph size: {len(ctx.callgraph.nodes)}({len(ctx.api_iter())}), {len(ctx.callgraph.edges)}')
         # 读取类调用图
         self._load_clazz_callgraph(ctx)
+        if ctx.lang == LangEnum.cpp:
+            enrich_public_headers(ctx)
         logger.info(
             f'[CParser] clazz callgraph size: {len(ctx.clazz_callgraph.nodes)}, {len(ctx.clazz_callgraph.edges)}')
 

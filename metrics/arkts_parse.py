@@ -6,6 +6,7 @@ import tempfile
 from utils import remove_cycle
 import networkx as nx
 import pydot
+from .js_parser import read_js_public_api
 from os.path import join as pjoin
 from .metric import Metric, FuncDef, FieldDef, EvaContext, ClazzDef, is_test_path
 from typing import Set, List
@@ -154,6 +155,17 @@ class arktsParser(Metric):
                 ], cwd='/arkanalyzer', check=True)
         # 读取函数调用图
         self._load_callgraph(ctx)
+        names = {node.name for node in ctx.func_iter()}
+        for public in read_js_public_api(ctx, 'declarations'):
+            name = public['name']
+            if name in names or is_test_path(public['filename']):
+                continue
+            params = [FieldDef(name=item['name'], signature=item['type']) for item in public['params']]
+            signature = f'{name}({", ".join(param.name for param in params)})'
+            ctx.callgraph.add_node(signature, attr=FuncDef(
+                name=name, signature=signature, filename=public['filename'],
+                code=public['code'], params=params))
+            names.add(name)
         logger.info(
             f'[CParser] callgraph size: {len(ctx.callgraph.nodes)}({len(ctx.api_iter())}), {len(ctx.callgraph.edges)}')
         # 读取类调用图
