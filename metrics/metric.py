@@ -303,6 +303,10 @@ class EvaContext:
             return f'{qualified}({parameters})'
 
         if self.lang == LangEnum.cpp:
+            if func.signature.startswith(func.filename + '#'):
+                qualified = func.signature.split('#', 1)[1]
+                name, end, arguments = qualified.partition('(')
+                return name.replace('::', '.') + end + arguments
             owner_param = next((p for p in func.params if p.name == 'this'), None)
             owner = (owner_param.signature.rstrip(' *&').replace('.', '::') if owner_param
                      else self._cpp_declaring_owner(func.signature))

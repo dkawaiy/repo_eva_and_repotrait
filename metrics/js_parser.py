@@ -7,12 +7,26 @@ from utils import remove_cycle
 import networkx as nx
 import pydot
 from os.path import join as pjoin
+from pathlib import Path
 from .metric import Metric, FuncDef, FieldDef, EvaContext, ClazzDef, is_test_path
 from typing import Set, List
 import re
 from loguru import logger
 import sys
 # @Author: 段庸
+def read_js_public_api(ctx: EvaContext, mode: str):
+    executable = Path(__file__).with_name('js_public_api.cjs')
+    try:
+        completed = subprocess.run(
+            ['node', str(executable), mode, ctx.resource_path],
+            check=True, capture_output=True, encoding='utf-8', timeout=60,
+        )
+        return json.loads(completed.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        logger.warning(f'[JS public API evidence] parser unavailable: {type(error).__name__}')
+        return []
+
+
 class JSlangParser(Metric):
 
     @classmethod
@@ -165,7 +179,7 @@ class JSlangParser(Metric):
             filter_fields = list(filter(lambda x: x.access == access, fields))
             filter_functions = list(filter(lambda x: x.access == access, functions))
             if len(filter_fields) == 0 and len(filter_functions) == 0:
-                return ''
+                continue
             s = f'{access}:\n'
             for f in filter_fields:
                 s += f'  {f.signature} {f.name};\n'
@@ -209,8 +223,19 @@ class JSlangParser(Metric):
             f'[CParser] callgraph size: {len(ctx.callgraph.nodes)}({len(ctx.api_iter())}), {len(ctx.callgraph.edges)}')
         # 读取类调用图
         self._load_clazz_callgraph(ctx)
+        names = {item.name for item in ctx.clazz_iter()}
+        for public in read_js_public_api(ctx, 'classes'):
+            name = public['name']
+            if name in names or is_test_path(public['filename']):
+                continue
+            source = public['filename']
+            signature = f'{source}::program:{name}'
+            ctx.clazz_callgraph.add_node(signature, attr=ClazzDef(
+                signature=signature, name=name, filename=source, code=public['code'],
+                fields=[], functions=[]))
+            names.add(name)
         logger.info(
-            f'[CParser] clazz callgraph size: {len(ctx.clazz_callgraph.nodes)}, {len(ctx.clazz_callgraph.edges)}')
+            f'[JSlangParser] clazz callgraph size: {len(ctx.clazz_callgraph.nodes)}, {len(ctx.clazz_callgraph.edges)}')
     
 
 
