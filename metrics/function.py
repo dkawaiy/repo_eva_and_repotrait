@@ -1,4 +1,4 @@
-from typing import List
+from typing import List, Optional
 from pathlib import Path
 from functools import lru_cache
 import os
@@ -44,22 +44,27 @@ def _ground_description_in_code(code: str, description: str) -> str:
     return description
 
 
+def _node_lang(ctx, func: Optional[FuncDef] = None):
+    return (func.lang if func is not None and func.lang is not None else ctx.lang)
+
+
 def _example_context(ctx, func: FuncDef) -> str:
     """Give the example writer real constructors, fields, and enclosing source."""
     parts = [f'Target source path: {func.filename}']
     root = Path(ctx.resource_path).resolve()
-    if ctx.lang.cli == 'ts':
+    lang = _node_lang(ctx, func)
+    if lang.cli == 'ts':
         parts.append('Available TypeScript exports (symbol: source path):\n' +
                      _typescript_exports(str(root)))
         if func.filename.startswith('tests/') and not re.search(r'^\s*export\b', func.code or ''):
             parts.append('This target is a local test helper, not an exported API. Show use inside '
                          f'{func.filename}; do not invent an import for it.')
-    elif ctx.lang.cli == 'rs':
+    elif lang.cli == 'rs':
         parts.append('Available Rust public paths:\n' + _rust_exports(str(root)))
-    elif ctx.lang.cli == 'js':
+    elif lang.cli == 'js':
         parts.append('Available JavaScript exports (symbol: source path):\n' +
                      '\n'.join(f'{name}: {path}' for name, path in _javascript_exports(str(root))))
-    elif ctx.lang.cli == 'arkts':
+    elif lang.cli == 'arkts':
         parts.append('Available ArkTS exports (symbol: source path):\n' +
                      '\n'.join(f'{name}: {path}' for name, path in _ark_exports(str(root))))
     source = (root / func.filename).resolve()
@@ -177,7 +182,7 @@ def _ark_exports(root_path: str) -> tuple[tuple[str, str], ...]:
 
 
 def _ark_import_errors(ctx, func: FuncDef, example: str) -> List[str]:
-    if ctx.lang.cli != 'arkts':
+    if _node_lang(ctx, func).cli != 'arkts':
         return []
     root = Path(ctx.resource_path).resolve()
     parent = (root / func.filename).resolve().parent
@@ -193,7 +198,7 @@ def _ark_import_errors(ctx, func: FuncDef, example: str) -> List[str]:
 
 
 def _fix_ark_imports(ctx, func: FuncDef, example: str) -> str:
-    if ctx.lang.cli != 'arkts':
+    if _node_lang(ctx, func).cli != 'arkts':
         return example
     root = Path(ctx.resource_path).resolve()
     parent = (root / func.filename).resolve().parent
@@ -212,7 +217,7 @@ def _fix_ark_imports(ctx, func: FuncDef, example: str) -> str:
 
 
 def _javascript_import_errors(ctx, func: FuncDef, example: str) -> List[str]:
-    if ctx.lang.cli != 'js':
+    if _node_lang(ctx, func).cli != 'js':
         return []
     root = Path(ctx.resource_path).resolve()
     parent = (root / func.filename).resolve().parent
@@ -228,7 +233,7 @@ def _javascript_import_errors(ctx, func: FuncDef, example: str) -> List[str]:
 
 
 def _fix_javascript_imports(ctx, func: FuncDef, example: str) -> str:
-    if ctx.lang.cli != 'js':
+    if _node_lang(ctx, func).cli != 'js':
         return example
     root = Path(ctx.resource_path).resolve()
     parent = (root / func.filename).resolve().parent
@@ -313,7 +318,7 @@ def _insert_example_imports(example: str, lines: List[str]) -> str:
 
 
 def _missing_javascript_imports(ctx, func: FuncDef, example: str) -> dict:
-    if ctx.lang.cli != 'js':
+    if _node_lang(ctx, func).cli != 'js':
         return {}
     root = Path(ctx.resource_path).resolve()
     exports = dict(_javascript_exports(str(root)))
@@ -341,8 +346,8 @@ def _add_javascript_imports(ctx, func: FuncDef, example: str) -> str:
     return _insert_example_imports(example, lines)
 
 
-def _wrap_javascript_await(ctx, example: str) -> str:
-    if ctx.lang.cli != 'js':
+def _wrap_javascript_await(ctx, example: str, func: Optional[FuncDef] = None) -> str:
+    if _node_lang(ctx, func).cli != 'js':
         return example
     opening = re.match(r'```[^\n]*\n', example)
     if not opening:
@@ -361,7 +366,7 @@ def _wrap_javascript_await(ctx, example: str) -> str:
 
 
 def _add_ark_imports(ctx, func: FuncDef, example: str) -> str:
-    if ctx.lang.cli != 'arkts':
+    if _node_lang(ctx, func).cli != 'arkts':
         return example
     root = Path(ctx.resource_path).resolve()
     exports = dict(_ark_exports(str(root)))
@@ -382,7 +387,7 @@ def _add_ark_imports(ctx, func: FuncDef, example: str) -> str:
 
 
 def _typescript_example_errors(ctx, func: FuncDef, example: str) -> List[str]:
-    if ctx.lang.cli != 'ts' or not shutil.which('tsc'):
+    if _node_lang(ctx, func).cli != 'ts' or not shutil.which('tsc'):
         return []
     local_test_helper = (func.filename.startswith('tests/') and
                          not re.search(r'^\s*export\b', func.code or ''))
@@ -415,8 +420,8 @@ def _typescript_example_errors(ctx, func: FuncDef, example: str) -> List[str]:
     return []
 
 
-def _rust_example_errors(ctx, example: str) -> List[str]:
-    if ctx.lang.cli != 'rs' or not shutil.which('cargo'):
+def _rust_example_errors(ctx, example: str, func: Optional[FuncDef] = None) -> List[str]:
+    if _node_lang(ctx, func).cli != 'rs' or not shutil.which('cargo'):
         return []
     root = Path(ctx.resource_path).resolve()
     if not (root / 'Cargo.toml').is_file():
@@ -488,7 +493,7 @@ def _ark_type_names(root: str) -> set:
 
 
 def _rename_owner_type(ctx, func: FuncDef, example: str) -> str:
-    if ctx.lang.cli != 'arkts':
+    if _node_lang(ctx, func).cli != 'arkts':
         return example
     display = ctx._display_function_name(func, func.signature)
     owner = display.split('.')[0] if '.' in display else ''
@@ -529,9 +534,10 @@ def _example_problems(ctx, func: FuncDef, example: str, context: str) -> List[st
         problems.append('The example redefines the target function.')
     root = str(Path(ctx.resource_path).resolve())
     known_types = set(dict(_javascript_exports(root))) | set(dict(_ark_exports(root)))
-    if ctx.lang.cli == 'arkts':
+    lang = _node_lang(ctx, func)
+    if lang.cli == 'arkts':
         known_types |= _ark_type_names(root)
-    pattern = r'\b(?:class|struct|interface)\s+(\w+)' if ctx.lang.cli == 'arkts' else r'\bclass\s+(\w+)'
+    pattern = r'\b(?:class|struct|interface)\s+(\w+)' if lang.cli == 'arkts' else r'\bclass\s+(\w+)'
     for name in re.findall(pattern, example):
         if name != owner and name in known_types:
             problems.append(f'The example redefines the existing project type {name}.')
@@ -602,13 +608,14 @@ def _typescript_minimal_example(ctx, func: FuncDef) -> str:
 
 
 def _repair_example(ctx, func: FuncDef, doc: ApiDoc, context: str) -> None:
-    if ctx.lang.cli == 'js':
+    lang = _node_lang(ctx, func)
+    if lang.cli == 'js':
         doc.example = _wrap_javascript_await(ctx, _add_javascript_imports(
-            ctx, func, _fix_javascript_imports(ctx, func, doc.example or '')))
-    elif ctx.lang.cli == 'arkts':
+            ctx, func, _fix_javascript_imports(ctx, func, doc.example or '')), func)
+    elif lang.cli == 'arkts':
         doc.example = _rename_owner_type(ctx, func, _add_ark_imports(
             ctx, func, _fix_ark_imports(ctx, func, doc.example or '')))
-    if (ctx.lang.cli == 'ts' and func.filename.startswith('tests/') and
+    if (lang.cli == 'ts' and func.filename.startswith('tests/') and
             not re.search(r'^\s*export\b', func.code or '')):
         doc.example = _typescript_minimal_example(ctx, func)
         if not _typescript_example_errors(ctx, func, doc.example):
@@ -616,14 +623,14 @@ def _repair_example(ctx, func: FuncDef, doc: ApiDoc, context: str) -> None:
     for _ in range(3):
         problems = _example_problems(ctx, func, doc.example or '', context)
         problems.extend(_typescript_example_errors(ctx, func, doc.example or ''))
-        problems.extend(_rust_example_errors(ctx, doc.example or ''))
+        problems.extend(_rust_example_errors(ctx, doc.example or '', func))
         problems.extend(_javascript_import_errors(ctx, func, doc.example or ''))
         problems.extend(_ark_import_errors(ctx, func, doc.example or ''))
         if not problems:
             return
         prompt = (
             'Repair only the usage example for an existing project API. Return one fenced code block '
-            f'with language {ctx.lang.markdown} and no surrounding explanation. Use the supplied source '
+            f'with language {lang.markdown} and no surrounding explanation. Use the supplied source '
             'and API evidence. Do not redefine project APIs, invent public members, use internal analyzer '
             'names, omit required constructor arguments, or claim unverified return values. If the target '
             'is private, demonstrate a real public caller instead of calling it from outside the class. '
@@ -645,26 +652,26 @@ def _repair_example(ctx, func: FuncDef, doc: ApiDoc, context: str) -> None:
             ctx, func, _fix_ark_imports(
                 ctx, func, _wrap_javascript_await(
                     ctx, _add_javascript_imports(
-                        ctx, func, _fix_javascript_imports(ctx, func, match.group(0))))))
-        if ctx.lang.cli == 'arkts':
+                        ctx, func, _fix_javascript_imports(ctx, func, match.group(0))), func)))
+        if lang.cli == 'arkts':
             doc.example = _rename_owner_type(ctx, func, doc.example)
-    if ctx.lang.cli == 'ts':
+    if lang.cli == 'ts':
         fallback = _typescript_minimal_example(ctx, func)
         if not _example_problems(ctx, func, fallback, context) and not _typescript_example_errors(ctx, func, fallback):
             doc.example = fallback
-    elif ctx.lang.cli == 'rs':
+    elif lang.cli == 'rs':
         fallback = _rust_async_fallback(ctx, func)
-        if fallback and not _rust_example_errors(ctx, fallback):
+        if fallback and not _rust_example_errors(ctx, fallback, func):
             doc.example = fallback
-    if ctx.lang.cli == 'arkts':
+    if lang.cli == 'arkts':
         doc.example = _rename_owner_type(ctx, func, doc.example)
 
 
 # 为函数生成文档
 class FunctionMetric(Metric):
 
-    def eva(self, ctx):
-        callgraph = ctx.callgraph
+    def eva(self, ctx, signatures=None):
+        callgraph = ctx.callgraph if signatures is None else ctx.callgraph.subgraph(signatures).copy()
         logger.info(f'[FunctionMetric] gen doc for functions, functions count: {len(callgraph)}')
 
         # 生成文档
@@ -685,9 +692,10 @@ class FunctionMetric(Metric):
             code_max_length = 5000
             prompt_code = f.code if len(f.code) <= code_max_length else f.code[:code_max_length] + '\n...'
             context = _example_context(ctx, f)
+            node_lang = _node_lang(ctx, f).markdown
             prompt = _FunctionPromptBuilder().parameters(f.params).code(prompt_code).context(
                 context).referencer(referencer).referenced(referenced).lang(
-                ctx.lang.markdown).name(ctx._display_function_name(f, signature)).build()
+                node_lang).name(ctx._display_function_name(f, signature)).build()
             res = SimpleLLM(ChatCompletionSettings()).add_system_msg(prompt).add_user_msg(documentation_guideline).ask()
             
             count =  count_level4_headers(res)

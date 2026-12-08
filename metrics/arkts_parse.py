@@ -143,16 +143,27 @@ class arktsParser(Metric):
                     shell=True
                 )#在windows运行这个地方要改成对应的目录
             else:
-                print(ctx.resource_path,ctx.output_path)
-                src = "/root/metrics/arkts_parse.ts"
-                dst = "/arkanalyzer/arkts_parse.ts"
-                # 每次运行前覆盖
-                shutil.copyfile(src, dst)
-                subprocess.run([
-                    'npx', 'ts-node', '/arkanalyzer/arkts_parse.ts',
-                    pjoin('/root',ctx.resource_path),
-                    pjoin('/root',ctx.output_path)
-                ], cwd='/arkanalyzer', check=True)
+                ark_dir = os.environ.get('ARK_ANALYZER_DIR')
+                ark_script = os.environ.get('ARK_ANALYZER_SCRIPT')
+                if ark_dir and ark_script and os.path.isfile(ark_script):
+                    ts_node_bin = pjoin(ark_dir, 'node_modules/ts-node/dist/bin.js')
+                    cmd = (['node', ts_node_bin, '--transpile-only', ark_script,
+                            os.path.abspath(ctx.resource_path), os.path.abspath(ctx.output_path)]
+                           if os.path.isfile(ts_node_bin)
+                           else ['npx', 'ts-node', '--transpile-only', ark_script,
+                                 os.path.abspath(ctx.resource_path), os.path.abspath(ctx.output_path)])
+                    subprocess.run(cmd, cwd=ark_dir, check=True, timeout=900)
+                else:
+                    print(ctx.resource_path,ctx.output_path)
+                    src = "/root/metrics/arkts_parse.ts"
+                    dst = "/arkanalyzer/arkts_parse.ts"
+                    # 每次运行前覆盖
+                    shutil.copyfile(src, dst)
+                    subprocess.run([
+                        'npx', 'ts-node', '/arkanalyzer/arkts_parse.ts',
+                        pjoin('/root',ctx.resource_path),
+                        pjoin('/root',ctx.output_path)
+                    ], cwd='/arkanalyzer', check=True)
         # 读取函数调用图
         self._load_callgraph(ctx)
         names = {node.name for node in ctx.func_iter()}

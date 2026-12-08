@@ -149,6 +149,11 @@ def _sorted_modules(modules):
     return sorted(modules, key=lambda m: ((m.name or '').strip(), min(m.functions or [''])))
 
 
+def _repo_lang_label(ctx: EvaContext) -> str:
+    langs = getattr(ctx, 'detected_langs', None) or [ctx.lang]
+    return ' / '.join(dict.fromkeys(item.markdown for item in langs))
+
+
 def _overwrite_doc(filename: str, doc):
     """Rewrite a single-document cache instead of appending a duplicate."""
     with open(filename, 'w', encoding='utf-8') as stream:
@@ -235,7 +240,7 @@ class RepoMetric(Metric):
         logger.info(f'[RepoMetric] gen doc for repo, modules count: {len(modules)}')
         modules_doc = '\n\n---\n\n'.join(map(lambda m: m.markdown(), modules))
         modules_doc = modules_doc[:min(100000,len(modules_doc)-5)]
-        prompt = repo_summarize_prompt.format(modules_doc=prefix_with(modules_doc, '> '), lang=ctx.lang.markdown)
+        prompt = repo_summarize_prompt.format(modules_doc=prefix_with(modules_doc, '> '), lang=_repo_lang_label(ctx))
         res = SimpleLLM(ChatCompletionSettings()).add_user_msg(prompt).ask()
         res = reformat_markdown_headers(res, ['Description', 'Features', 'Standards'])
         doc = RepoDoc.from_chapter(res)
@@ -254,7 +259,7 @@ class RepoMetric(Metric):
             with open(cls.get_qa_filename(ctx), 'r') as f:
                 questions = f.readlines()
                 return list(map(lambda x: x.strip(), questions))
-        prompt = questions_prompt.format(repo_doc=draft.markdown(), lang=ctx.lang.markdown)
+        prompt = questions_prompt.format(repo_doc=draft.markdown(), lang=_repo_lang_label(ctx))
         questions_doc = SimpleLLM(ChatCompletionSettings()).add_user_msg(prompt).ask()
         question_pattern = re.compile(r'- Q\d+: (.*?)\n- A\d+: (.*?)(?=\n|\Z)', re.DOTALL)
         questions = list(
@@ -330,7 +335,7 @@ class RepoMetric(Metric):
                 _overwrite_doc(os.path.join(ctx.doc_path, 'repo.md'), grounded)
             return grounded
         qa_doc = '\n'.join(map(lambda i: f'- Q{i}: {questions[i]}\n > A{i}: {answers[i]}', range(len(questions))))
-        prompt = repo_enhance_prompt.format(repo_doc=prefix_with(draft.markdown(), '> '), qa=prefix_with(qa_doc, '> '), lang=ctx.lang.markdown)
+        prompt = repo_enhance_prompt.format(repo_doc=prefix_with(draft.markdown(), '> '), qa=prefix_with(qa_doc, '> '), lang=_repo_lang_label(ctx))
         res = SimpleLLM(ChatCompletionSettings()).add_user_msg(prompt).ask()
         res = reformat_markdown_headers(res, ['Description', 'Features', 'Standards', 'Scenarios'])
         doc = RepoDoc.from_chapter(res)

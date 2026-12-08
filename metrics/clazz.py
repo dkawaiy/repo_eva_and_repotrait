@@ -11,8 +11,8 @@ from .metric import Metric, FieldDef, ClazzDef
 
 # 为类生成文档
 class ClazzMetric(Metric):
-    def eva(self, ctx):
-        callgraph = ctx.clazz_callgraph
+    def eva(self, ctx, signatures=None):
+        callgraph = ctx.clazz_callgraph if signatures is None else ctx.clazz_callgraph.subgraph(signatures).copy()
         logger.info(f'[ClazzMetric] gen doc for class, class count: {len(callgraph)}')
 
         # 生成文档
@@ -29,8 +29,9 @@ class ClazzMetric(Metric):
                 filter(lambda s: s is not None,
                        map(lambda s: ctx.load_function_doc(s.signature), c.functions))
             )
+            node_lang = (c.lang or ctx.lang).markdown
             prompt = ClazzPromptBuilder().attributes(c.fields).code(c.code).functions(
-                functions).referenced(referenced).lang(ctx.lang.markdown).name(signature).build()
+                functions).referenced(referenced).lang(node_lang).name(signature).build()
             relationships = [
                 f"- {signature} → {target}: {', '.join(sorted(edge['kinds']))}"
                 for _, target, edge in callgraph.out_edges(signature, data=True)
@@ -101,8 +102,13 @@ class ClazzPromptBuilder:
             return self
         prompt = 'As you can see, the class holds the following class as attributes, their docs and code are as following:\n\n'
         for reference_item in referenced:
-            prompt += f'**Class**: `{reference_item.name}`\n\n' + '**Document**:\n\n' + '\n'.join(
-                list(map(lambda t: '> ' + t, reference_item.markdown()))) + '\n---\n'
+            doc_lines = reference_item.markdown().splitlines()
+            entry = f'**Class**: `{reference_item.name}`\n\n' + '**Document**:\n\n' + '\n'.join(
+                '> ' + t for t in doc_lines) + '\n---\n'
+            if len(prompt) + len(entry) > 60000:
+                prompt += '... (additional referenced classes omitted for context budget)\n'
+                break
+            prompt += entry
         self._prompt = self._prompt.replace('{referenced}', prompt)
         self._tag_referenced = True
         return self
@@ -113,7 +119,11 @@ class ClazzPromptBuilder:
             return self
         prompt = 'The class have some relative methods, their descriptions are as following:\n'
         for f in functions:
-            prompt += f'**Method**: `{f.name}`\n\n**Description**:{f.description}\n' + '\n---\n'
+            entry = f'**Method**: `{f.name}`\n\n**Description**:{f.description}\n' + '\n---\n'
+            if len(prompt) + len(entry) > 40000:
+                prompt += '... (additional methods omitted for context budget)\n'
+                break
+            prompt += entry
         self._prompt = self._prompt.replace('{functions}', prompt)
         self._tag_functions = True
         return self
@@ -138,5 +148,7 @@ class ClazzPromptBuilder:
         return self
 
     def code(self, code: str):
+        if len(code) > 60000:
+            code = code[:45000] + '\n... /* truncated for context budget */ ...\n' + code[-10000:]
         self._prompt = self._prompt.replace('{code}', code)
         return self

@@ -9,7 +9,8 @@ from loguru import logger
 
 
 from metrics import EvaContext, CParser, FunctionMetric, ClazzMetric, ModuleMetric, RepoV2Metric, JSlangParser, \
-    ModuleV2Metric,arktsParser, RustParser, RustFunctionMetric, RustClazzMetric, TSAnalyzer,ModuleV5Metric
+    ModuleV2Metric, arktsParser, RustParser, RustFunctionMetric, RustClazzMetric, TSAnalyzer, ModuleV5Metric, \
+    HybridParser, detect_hybrid_plan
 from metrics.metric import is_test_path
 from utils import LangEnum, post, resolve_archive
 from .vo import EvaResult, RAResult, RAStatus, RATask
@@ -57,10 +58,16 @@ def resolve_effective_lang(resource_path: str, lang: LangEnum) -> LangEnum:
     return lang
 
 
-def eva(ctx: EvaContext, lang: LangEnum):
-    lang = resolve_effective_lang(ctx.resource_path, lang)
-    ctx.lang = lang
-    # 预处理，生成函数调用图、类调用图
+def _hybrid_enabled() -> bool:
+    return os.environ.get('HYBRID_PARSER', '1').strip().lower() not in ('0', 'false', 'no', 'off')
+
+
+def _parse_repository(ctx: EvaContext, lang: LangEnum):
+    if _hybrid_enabled():
+        plan = detect_hybrid_plan(ctx.resource_path, lang)
+        if len(plan) > 1 or (len(plan) == 1 and plan[0] != (lang, '')):
+            HybridParser(plan=plan).eva(ctx)
+            return
     if lang == LangEnum.cpp:
         CParser().eva(ctx)
     elif lang == LangEnum.javascript:
@@ -73,18 +80,47 @@ def eva(ctx: EvaContext, lang: LangEnum):
         TSAnalyzer().eva(ctx)
     else:
         raise NotImplementedError(f'{lang} not supported')
+
+
+def _generate_function_docs(ctx: EvaContext, lang: LangEnum):
+    rust_sigs = [f.signature for f in ctx.func_iter() if (f.lang or lang) == LangEnum.rust]
+    other_sigs = [f.signature for f in ctx.func_iter() if (f.lang or lang) != LangEnum.rust]
+    if rust_sigs and not other_sigs:
+        RustFunctionMetric().eva(ctx)
+    elif other_sigs and not rust_sigs:
+        FunctionMetric().eva(ctx)
+    else:
+        if rust_sigs:
+            RustFunctionMetric().eva(ctx, signatures=rust_sigs)
+        if other_sigs:
+            FunctionMetric().eva(ctx, signatures=other_sigs)
+
+
+def _generate_clazz_docs(ctx: EvaContext, lang: LangEnum):
+    rust_sigs = [c.signature for c in ctx.clazz_iter() if (c.lang or lang) == LangEnum.rust]
+    other_sigs = [c.signature for c in ctx.clazz_iter() if (c.lang or lang) != LangEnum.rust]
+    if rust_sigs and not other_sigs:
+        RustClazzMetric().eva(ctx)
+    elif other_sigs and not rust_sigs:
+        ClazzMetric().eva(ctx)
+    else:
+        if rust_sigs:
+            RustClazzMetric().eva(ctx, signatures=rust_sigs)
+        if other_sigs:
+            ClazzMetric().eva(ctx, signatures=other_sigs)
+
+
+def eva(ctx: EvaContext, lang: LangEnum):
+    lang = resolve_effective_lang(ctx.resource_path, lang)
+    ctx.lang = lang
+    # 预处理，生成函数调用图、类调用图
+    _parse_repository(ctx, lang)
     # 生成软件目录结构，TODO：暂时不用了
     # StructureMetric().eva(ctx)
-    # 生成函数文档 - 对Rust语言使用增强版本
-    if lang == LangEnum.rust:
-        RustFunctionMetric().eva(ctx)
-    else:
-        FunctionMetric().eva(ctx)
-    # 生成类文档 - 对Rust语言使用增强版本
-    if lang == LangEnum.rust:
-        RustClazzMetric().eva(ctx)
-    else:
-        ClazzMetric().eva(ctx)
+    # 生成函数文档 - 按节点所属语言分发（Rust 节点走增强版）
+    _generate_function_docs(ctx, lang)
+    # 生成类文档 - 按节点所属语言分发（Rust 节点走增强版）
+    _generate_clazz_docs(ctx, lang)
     # 生成模块文档，若API数量过多，则使用V5版本
     if len(ctx.api_iter()) > 300:
         ModuleV5Metric().eva(ctx,merge_op=True)
@@ -100,26 +136,12 @@ def eva_try(req: RATask,ctx:EvaContext,lang:LangEnum):
     lang = resolve_effective_lang(ctx.resource_path, lang)
     ctx.lang = lang
     # 预处理，生成函数调用图、类调用图
-    if lang == LangEnum.cpp:
-        CParser().eva(ctx)
-    elif lang == LangEnum.javascript:
-        JSlangParser().eva(ctx)
-    elif lang == LangEnum.rust:
-        RustParser().eva(ctx)
-    elif lang == LangEnum.arkts:
-        arktsParser().eva(ctx)
-    elif lang == LangEnum.typescript:
-        TSAnalyzer().eva(ctx)
-    else:
-        raise NotImplementedError(f'{lang} not supported')
+    _parse_repository(ctx, lang)
     # 生成软件目录结构，TODO：暂时不用了
     # StructureMetric().eva(ctx)
     # 生成函数文档
     try:
-        if lang == LangEnum.rust:
-            RustFunctionMetric().eva(ctx)
-        else:
-            FunctionMetric().eva(ctx)
+        _generate_function_docs(ctx, lang)
     except Exception as e:
         logger.error(f'fail to generate doc for {req.repo}, err={e}')
         # 回调传错误
@@ -132,10 +154,7 @@ def eva_try(req: RATask,ctx:EvaContext,lang:LangEnum):
     
     # 生成类文档
     try:
-        if lang == LangEnum.rust:
-            RustClazzMetric().eva(ctx)
-        else:
-            ClazzMetric().eva(ctx)
+        _generate_clazz_docs(ctx, lang)
     except Exception as e:
         logger.error(f'fail to generate doc for {req.repo}, err={e}')
         # 回调传错误
@@ -244,7 +263,7 @@ def eva_with_response(req: RATask):
 
 
 # 文档缓存版本：模块/仓库文档生成逻辑变化时递增，避免复用旧口径的文档。
-_DOC_CACHE_VERSION = 'issue32-40-docs-v5'
+_DOC_CACHE_VERSION = 'issue32-40-docs-v6-hybrid'
 
 
 def _archive_cache_key(content: bytes, lang: str = '') -> str:

@@ -373,9 +373,12 @@ class ModuleV5Metric(ModuleMetric):
         
         logger.info('[ModuleV5Metric] Clustering with HDBSCAN...')
 
-        from sklearn.cluster import HDBSCAN
-        clusterer = HDBSCAN(min_cluster_size=min(5, n_components), min_samples=1)
-        labels = clusterer.fit_predict(reduced_embeddings)
+        if n_samples < 3:
+            labels = [0] * n_samples
+        else:
+            from sklearn.cluster import HDBSCAN
+            clusterer = HDBSCAN(min_cluster_size=max(2, min(5, n_components)), min_samples=1)
+            labels = clusterer.fit_predict(reduced_embeddings)
     
         
         # 整理聚类结果

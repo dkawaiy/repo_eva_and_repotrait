@@ -64,6 +64,7 @@ class FuncDef:
     visible: bool = True  # 可见性，指是否对三方软件可见
     access: str = 'public'  # 访问权限，public/protected/private
     params: List[FieldDef] = field(default_factory=list)  # 函数参数，默认为空
+    lang: Optional[LangEnum] = None  # 节点所属语言（混合解析时覆盖 ctx.lang）
 
     # return_type: FieldDef = None # 函数返回值类型，默认为空
 
@@ -86,6 +87,7 @@ class ClazzDef:
     functions: List[FuncDef]  # 类方法
     filename: str  # 源代码文件名称
     visible: bool = True  # 可见性，指是否对三方软件可见
+    lang: Optional[LangEnum] = None  # 节点所属语言（混合解析时覆盖 ctx.lang）
 
     def __hash__(self):
         return hash(self.signature)
@@ -116,6 +118,7 @@ class EvaContext:
         self.output_path = output_path
         os.makedirs(self.output_path, exist_ok=True)
         self.lang = lang
+        self.detected_langs = [lang]
 
     # 软件的函数调用图，用法：
     # - ctx.func_iter(), callgraph.nodes(data=True) 遍历软件内所有函数
@@ -221,30 +224,33 @@ class EvaContext:
         name = (signature or '').strip()
         if not name:
             return name
-        if self.lang == LangEnum.arkts:
+        clazz = self.clazz(signature) if self.clazz_callgraph is not None else None
+        effective_lang = (clazz.lang if clazz and clazz.lang else self.lang)
+        if effective_lang == LangEnum.arkts:
             first = name.split()[0]
             first = first.rsplit('/', 1)[-1]
             return re.sub(r'\.(?:ets|tsx?|jsx?)$', '', first, flags=re.IGNORECASE)
-        if self.lang == LangEnum.javascript:
+        if effective_lang == LangEnum.javascript:
             if '::program:' in name:
                 name = name.rsplit('::program:', 1)[-1]
             elif ':' in name:
                 name = name.rsplit(':', 1)[-1]
             return name.rsplit('.', 1)[-1]
-        if self.lang in (LangEnum.rust, LangEnum.cpp) and '::' in name:
+        if effective_lang in (LangEnum.rust, LangEnum.cpp) and '::' in name:
             return name.rsplit('::', 1)[-1]
         return name.rsplit('.', 1)[-1]
 
     def _display_function_name(self, func: FuncDef, original: str) -> str:
         """Show owner.method(arguments) without changing parser or callgraph keys."""
         name = original or func.signature
-        if self.lang == LangEnum.arkts:
+        effective_lang = func.lang or self.lang
+        if effective_lang == LangEnum.arkts:
             name = re.sub(r'@[0-9a-f]{32}/[^:]+:\s*', '', name)
             name = re.sub(r'\bGet-([\w$]+)', r'\1', name)
             name = re.sub(r'%AM\d+(?:\$[\w$]+)?', 'callback', name)
             return name.split(':', 1)[-1].split(' → ', 1)[0].strip()
 
-        if self.lang == LangEnum.javascript:
+        if effective_lang == LangEnum.javascript:
             method = re.sub(r'^_tmp_\d+\.', '', func.name).replace('.prototype.', '.')
             method = re.sub(r'^(?:module\.)?exports\.', '', method)
             owner = ''
@@ -269,7 +275,7 @@ class EvaContext:
             qualified = method if not owner or method.startswith(owner + '.') else f'{owner}.{method}'
             return f'{qualified}({parameters})'
 
-        if self.lang == LangEnum.rust:
+        if effective_lang == LangEnum.rust:
             signature = func.signature or name
             if 'unknown' in signature and func.code:
                 for param in func.params:
@@ -297,12 +303,12 @@ class EvaContext:
                 return f'{owner}.{method}({", ".join(params)})'
             return f'{func.name}({", ".join(params)})'
 
-        if self.lang == LangEnum.typescript:
+        if effective_lang == LangEnum.typescript:
             qualified = func.signature.removeprefix(func.filename + '.')
             parameters = ', '.join(p.signature for p in func.params if p.name != 'this')
             return f'{qualified}({parameters})'
 
-        if self.lang == LangEnum.cpp:
+        if effective_lang == LangEnum.cpp:
             if func.signature.startswith(func.filename + '#'):
                 qualified = func.signature.split('#', 1)[1]
                 name, end, arguments = qualified.partition('(')
@@ -325,13 +331,18 @@ class EvaContext:
     def _cpp_declaring_owner(self, signature: str) -> str:
         if not hasattr(self, '_cpp_method_owners'):
             owners = {}
-            structs_file = os.path.join(self.output_path, 'structs.jsonl')
-            if os.path.isfile(structs_file):
-                with open(structs_file, encoding='utf-8') as stream:
-                    for line in stream:
-                        clazz = json.loads(line)
-                        for method in clazz.get('methods', []):
-                            owners.setdefault(method, set()).add(clazz['fullname'])
+            candidates = [os.path.join(self.output_path, 'structs.jsonl')]
+            if os.path.isdir(self.output_path):
+                for entry in sorted(os.listdir(self.output_path)):
+                    if entry.startswith('hybrid_') and entry.endswith('_cpp'):
+                        candidates.append(os.path.join(self.output_path, entry, 'structs.jsonl'))
+            for structs_file in candidates:
+                if os.path.isfile(structs_file):
+                    with open(structs_file, encoding='utf-8') as stream:
+                        for line in stream:
+                            clazz = json.loads(line)
+                            for method in clazz.get('methods', []):
+                                owners.setdefault(method, set()).add(clazz['fullname'])
             self._cpp_method_owners = owners
         matches = self._cpp_method_owners.get(signature, set())
         return next(iter(matches)).replace('.', '::') if len(matches) == 1 else ''

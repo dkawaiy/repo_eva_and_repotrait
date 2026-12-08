@@ -18,9 +18,10 @@ from .rust_function import RustFunctionMetric
 from .rust_clazz import RustClazzMetric 
 from .arkts_parse import arktsParser
 from .ts_parser import TSAnalyzer
+from .hybrid_parser import HybridParser, detect_hybrid_plan
 
 __all__ = ['Metric', 'FuncDef', 'FieldDef', 'EvaContext', 'ClazzDef', 'CParser', 'JSlangParser', 'RustParser',
-           'RustFunctionMetric', 'RustClazzMetric',
+           'RustFunctionMetric', 'RustClazzMetric', 'HybridParser', 'detect_hybrid_plan',
            'Doc', 'ApiDoc', 'ClazzDoc', 'ModuleDoc', 'StructureMetric', 'FunctionMetric', 'FunctionV2Metric',
            'ClazzMetric', 'ModuleMetric', 'ModuleV2Metric', 'ModuleV3Metric', 'ModuleV4Metric', 'RepoMetric',
            'RepoV2Metric', 'RepoDoc','arktsParser', 'TSAnalyzer','ModuleV5Metric']

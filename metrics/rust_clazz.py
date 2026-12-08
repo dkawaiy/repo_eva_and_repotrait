@@ -24,8 +24,8 @@ rust_type_documentation_guideline = (
 class RustClazzMetric(Metric):
     """为Rust类型生成增强文档的度量器"""
 
-    def eva(self, ctx):
-        callgraph = ctx.clazz_callgraph
+    def eva(self, ctx, signatures=None):
+        callgraph = ctx.clazz_callgraph if signatures is None else ctx.clazz_callgraph.subgraph(signatures).copy()
         logger.info(f'[RustClazzMetric] gen enhanced Rust doc for types, types count: {len(callgraph)}')
 
         # 生成文档
@@ -65,8 +65,9 @@ class RustClazzMetric(Metric):
                         from .clazz import ClazzPromptBuilder, documentation_guideline
                         
                         # 构建标准提示（保持与原metrics一致）
+                        node_lang = (clazz_def.lang or ctx.lang).markdown
                         standard_prompt = ClazzPromptBuilder().attributes(clazz_def.fields).code(clazz_def.code).functions(
-                            functions).referenced(referenced).lang(ctx.lang.markdown).name(signature).build()
+                            functions).referenced(referenced).lang(node_lang).name(signature).build()
                         
                         # 在原始prompt基础上添加Rust特有信息
                         rust_enhanced_prompt = self._enhance_prompt_with_rust_info(standard_prompt, clazz_def, rust_ext, ctx)

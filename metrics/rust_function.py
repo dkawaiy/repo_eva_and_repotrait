@@ -23,8 +23,8 @@ rust_function_documentation_guideline = (
 class RustFunctionMetric(Metric):
     """为Rust函数生成增强文档的度量器"""
 
-    def eva(self, ctx):
-        callgraph = ctx.callgraph
+    def eva(self, ctx, signatures=None):
+        callgraph = ctx.callgraph if signatures is None else ctx.callgraph.subgraph(signatures).copy()
         logger.info(f'[RustFunctionMetric] gen enhanced Rust doc for functions, functions count: {len(callgraph)}')
 
         # 生成文档
@@ -58,9 +58,10 @@ class RustFunctionMetric(Metric):
             
             # 构建标准提示（保持与原metrics一致）
             context = _example_context(ctx, func_def)
+            node_lang = (func_def.lang or ctx.lang).markdown
             standard_prompt = _FunctionPromptBuilder().parameters(func_def.params).code(func_def.code).context(
                 context).referencer(referencer).referenced(referenced).lang(
-                ctx.lang.markdown).name(ctx._display_function_name(func_def, signature)).build()
+                node_lang).name(ctx._display_function_name(func_def, signature)).build()
             
             # 在原始prompt基础上添加Rust特有信息
             rust_enhanced_prompt = self._enhance_prompt_with_rust_info(standard_prompt, func_def, rust_ext, ctx)
