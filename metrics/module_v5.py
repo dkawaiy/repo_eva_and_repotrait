@@ -41,6 +41,7 @@ Please Note:
 - Keep all methods of the same class or type in the same module; do not split a class across modules.
 - Give every module a unique and specific name. Do not reuse a generic name such as "Utility Module" for unrelated groups.
 - Do not invent calls, data flow, dependencies, or interactions between functions. Only describe relationships that are explicit in the function documentation.
+- Explicitly mention the distinct core operations, supported formats/algorithms/variants, input sources, events, or configuration behaviors actually implemented by the functions in each module; do not over-generalize away concrete capabilities.
 - Test helpers and benchmark harnesses are not library features; do not create a module for them.
 - Keep each description concise and stop after the final function list.
 '''
@@ -582,6 +583,7 @@ Rules:
 - Keep language consistent with input.
 - Keep all methods of the same class or type in this module.
 - Give the module a unique and specific name; do not reuse a generic name.
+- Explicitly preserve the distinct core operations, supported formats/algorithms/variants, input sources, events, or configuration behaviors covered by the merged drafts; do not over-generalize away concrete capabilities.
 - Do not invent calls, data flow, dependencies, or interactions between functions.
 
 Drafts:

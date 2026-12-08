@@ -27,7 +27,7 @@ The standard format is in the Markdown reference paragraph below, and you do not
 > - Standard2
 
 Please Note:
-- #### Features is a list of main features that the software providing to users. Each feature should be described in one sentences. Don't mention specific function names. Don't make up unverified features. 
+- #### Features is a list of the main user-facing capabilities provided by the software. Each bullet should clearly describe a distinct capability in one concise sentence. Explicitly cover every distinct core capability, supported format/algorithm/protocol variant (e.g., separate compression formats or codecs), primary control/lifecycle operation (e.g., load, play, pause, stop, destroy, speed/playback control), supported component/chart type, and key visual or configuration behavior (e.g., placeholder/error states, caching, transforms) evidenced in the modules. Give distinct core capabilities their own bullets instead of collapsing unrelated capabilities or dropping concrete variants into one overly generic umbrella sentence. Don't mention raw internal function signatures. Don't make up unverified features.
 - Check the actual arithmetic and state changes in the supplied evidence. A name suggesting tax addition does not prove that the implementation adds tax; a pure pricing rule does not make a mutable cart immutable. A method named next is not necessarily an iterator protocol. If the module or function evidence says an amount is reduced by tax, write that the software subtracts tax; never describe it as adding tax or being tax-inclusive.
 - #### Standards is the names of standards that the software designed for. For example, most of the APIs in `cJSON` are designed for JSON serialization, we can speculate it support JSON 1.0. This example does not mean that the software implements JSON 1.0, so don't write it in the README unless you are sure about it.
 - The Level 4 headings in the format like `#### xxx` are fixed, don't change or translate them. 
@@ -104,12 +104,17 @@ The questions are as follows.
 
 {qa}
 
-Now you have the confidence to improve this README based on the above QA.
+For completeness verification, here is the overview of all identified modules in the software:
+
+{modules_overview}
+
+Now you have the confidence to improve this README based on the above QA and module overview.
 Especially, you should check the following points:
 1. The description should accurately and clearly describe the main functions of the software.
 2. Ensure that each feature is implemented in software and reflects its advantages over competing products.
 3. The standards should be verified and reflect the core functionality of the software.
 4. Verify each behavior against the supplied answers and module evidence. Describe subtraction as subtraction even if a function is named addTax; distinguish mutable objects from pure calculations; do not call a next method an iterator without evidence of the iterator protocol. If the evidence says an amount is reduced by tax, never describe it as adding tax or being tax-inclusive.
+5. Ensure #### Features does not omit concrete user-facing capabilities, supported formats/algorithms/variants, primary lifecycle/playback operations, component/chart types, or key configuration/visual behaviors clearly evidenced in the module overview. Give distinct core capabilities clear coverage rather than over-generalizing them away.
 
 The improved README should keep the same format as before with a new section "#### Scenarios".
 To ensure the same format, you should follow the standard format in the Markdown reference paragraph below. You do not need to write the reference symbols `>` when you output:
@@ -128,7 +133,7 @@ To ensure the same format, you should follow the standard format in the Markdown
 > - Scenario2...
 
 Please Note:
-- #### Features is a list of main features that the software providing to users. Each feature should be described in one sentences. Don't mention specific function names. Don't make up unverified features. 
+- #### Features is a list of the main user-facing capabilities provided by the software. Each bullet should clearly describe a distinct capability in one concise sentence. Explicitly cover every distinct core capability, supported format/algorithm/protocol variant, primary control/lifecycle operation, supported component/chart type, and key visual or configuration behavior evidenced in the modules. Give distinct core capabilities their own bullets rather than collapsing unrelated capabilities or dropping concrete variants into a vague umbrella sentence. Don't mention raw internal function signatures. Don't make up unverified features.
 - #### Standards is the names of standards that the software designed for. For example, most of the APIs in `cJSON` are designed for JSON serialization, we can speculate it support JSON 1.0. This example does not mean that the software implements JSON 1.0, so don't write it in the README unless you are sure about it.
 - #### Scenarios is a list of scenarios that the software can be used in. For example, JSON is more suitable for serialization scenarios that require fast iteration and are easy for humans to read; while Protobuf is suitable for data exchange between systems that have high requirements for performance and cross-language communication.
 - The Level 4 headings in the format like `#### xxx` are fixed, don't change or translate them. 
@@ -147,6 +152,81 @@ _TAX_EVIDENCE_RE = re.compile(
 
 def _sorted_modules(modules):
     return sorted(modules, key=lambda m: ((m.name or '').strip(), min(m.functions or [''])))
+
+
+def _compact_symbol_label(ctx: EvaContext, signature: str) -> str:
+    func = ctx.func(signature) if getattr(ctx, 'callgraph', None) is not None else None
+    if func is not None:
+        try:
+            label = ctx._display_function_name(func, signature)
+        except Exception:
+            label = func.name or signature
+    else:
+        label = signature
+    label = (label or '').strip()
+    if '(' in label:
+        label = label.split('(', 1)[0].strip()
+    return label
+
+
+def _build_repo_modules_context(ctx: EvaContext, modules, max_chars: int = 90000) -> str:
+    """Render all modules within context budget without truncating tail modules."""
+    if not modules:
+        return ''
+    if len(modules) <= 12:
+        symbol_cap = 24
+    elif len(modules) <= 35:
+        symbol_cap = 12
+    else:
+        symbol_cap = 6
+
+    def render(sym_limit: int, desc_limit: int = 0) -> str:
+        blocks = []
+        for m in modules:
+            desc = (m.description or '').strip()
+            if desc_limit and len(desc) > desc_limit:
+                desc = desc[:desc_limit].rstrip() + '...'
+            block = f'### {m.name}\n#### Description\n{desc}'
+            if sym_limit > 0 and m.functions:
+                labels = list(dict.fromkeys(
+                    lbl for lbl in (_compact_symbol_label(ctx, sig) for sig in m.functions) if lbl
+                ))
+                if labels:
+                    shown = labels[:sym_limit]
+                    extra = len(labels) - len(shown)
+                    lines = [f'- {lbl}' for lbl in shown]
+                    if extra > 0:
+                        lines.append(f'- ... (+{extra} more)')
+                    block += '\n\n#### Key Symbols\n' + '\n'.join(lines)
+            blocks.append(block)
+        return '\n\n---\n\n'.join(blocks)
+
+    for cap in (symbol_cap, min(symbol_cap, 4), 0):
+        text = render(cap)
+        if len(text) <= max_chars:
+            return text
+
+    # Even descriptions alone exceed max_chars: allocate budget fairly across all modules.
+    per_desc = max(120, (max_chars // max(1, len(modules))) - 80)
+    return render(0, desc_limit=per_desc)[:max_chars]
+
+
+def _build_repo_modules_overview(modules, max_chars: int = 40000) -> str:
+    """Compact all-module overview for _revise completeness cross-checking."""
+    if not modules:
+        return ''
+    lines = [f'- **{m.name}**: {(m.description or "").strip()}' for m in modules]
+    text = '\n'.join(lines)
+    if len(text) <= max_chars:
+        return text
+    per_desc = max(100, (max_chars // max(1, len(modules))) - 40)
+    trimmed = []
+    for m in modules:
+        desc = (m.description or '').strip()
+        if len(desc) > per_desc:
+            desc = desc[:per_desc].rstrip() + '...'
+        trimmed.append(f'- **{m.name}**: {desc}')
+    return '\n'.join(trimmed)[:max_chars]
 
 
 def _repo_lang_label(ctx: EvaContext) -> str:
@@ -238,8 +318,7 @@ class RepoMetric(Metric):
         # 若模块文档为空，报错
         assert len(modules) > 0, 'no module found'
         logger.info(f'[RepoMetric] gen doc for repo, modules count: {len(modules)}')
-        modules_doc = '\n\n---\n\n'.join(map(lambda m: m.markdown(), modules))
-        modules_doc = modules_doc[:min(100000,len(modules_doc)-5)]
+        modules_doc = _build_repo_modules_context(ctx, modules, max_chars=90000)
         prompt = repo_summarize_prompt.format(modules_doc=prefix_with(modules_doc, '> '), lang=_repo_lang_label(ctx))
         res = SimpleLLM(ChatCompletionSettings()).add_user_msg(prompt).ask()
         res = reformat_markdown_headers(res, ['Description', 'Features', 'Standards'])
@@ -335,7 +414,14 @@ class RepoMetric(Metric):
                 _overwrite_doc(os.path.join(ctx.doc_path, 'repo.md'), grounded)
             return grounded
         qa_doc = '\n'.join(map(lambda i: f'- Q{i}: {questions[i]}\n > A{i}: {answers[i]}', range(len(questions))))
-        prompt = repo_enhance_prompt.format(repo_doc=prefix_with(draft.markdown(), '> '), qa=prefix_with(qa_doc, '> '), lang=_repo_lang_label(ctx))
+        modules = _sorted_modules(ctx.load_module_docs())
+        modules_overview = _build_repo_modules_overview(modules, max_chars=40000)
+        prompt = repo_enhance_prompt.format(
+            repo_doc=prefix_with(draft.markdown(), '> '),
+            qa=prefix_with(qa_doc, '> '),
+            modules_overview=prefix_with(modules_overview, '> ') if modules_overview else '> (none)',
+            lang=_repo_lang_label(ctx),
+        )
         res = SimpleLLM(ChatCompletionSettings()).add_user_msg(prompt).ask()
         res = reformat_markdown_headers(res, ['Description', 'Features', 'Standards', 'Scenarios'])
         doc = RepoDoc.from_chapter(res)

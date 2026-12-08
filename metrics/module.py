@@ -66,6 +66,7 @@ Please Note:
 - #### Functions is a list of function included in this module. The ordinal number is the ID of the function. Please output exactly the same ordinal numbers that were provided.
 - Keep the module name exactly as provided; the caller enforces the original module name.
 - Do not invent calls, data flow, or dependencies between functions. Only describe interactions that are explicitly supported by the function documentation. An unused helper must not be presented as validating another function's data.
+- Explicitly mention the distinct core operations, supported formats/algorithms/variants, input sources, events, or configuration behaviors actually implemented by the functions in this module; do not over-generalize away concrete capabilities.
 - You can revise the content in #### Description if it's not consistent with the function documentation.
 - The Level 4 headings in the format like `#### xxx` are fixed, don't change or translate them. 
 - Don't write new Level 3 or Level 4 headings. Don't write anything outside the format. 

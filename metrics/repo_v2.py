@@ -52,17 +52,21 @@ class RepoV2Metric(RepoMetric):
                 return list(map(lambda x: x.strip(), answers))
         # 回答每个问题
         rag = SimpleRAG(RagSettings())
-        functions: List[ApiDoc] = list(map(lambda x: ctx.load_function_doc(x), ctx.callgraph.nodes))
-        rag.add(list(map(lambda x: x.detail, functions)))
+        functions: List[ApiDoc] = [
+            doc for x in ctx.callgraph.nodes
+            if (doc := ctx.load_function_doc(x)) is not None
+        ]
+        if functions:
+            rag.add([(doc.detail or doc.description or doc.name) for doc in functions])
         # 回答每个问题，LLM结果直接写入答案数组的对应位置，避免顺序错乱
         answers = [''] * len(questions)
 
         def answer_qa(i: int, q: str):
-            I = rag.query(q)
-            functions_doc = [functions[i].markdown() for i in I]
+            I = rag.query(q) if functions else []
+            functions_doc = [functions[idx].markdown() for idx in I if 0 <= idx < len(functions)]
             functions_doc = '\n\n---\n\n'.join(functions_doc)
             q_prompt = qa_prompt.format(repo_doc=prefix_with(doc.markdown(), '> '),
-                                        functions_doc=prefix_with(functions_doc, '> '),
+                                        functions_doc=prefix_with(functions_doc, '> ') if functions_doc else '> (none)',
                                         question=q)
             answers[i] = SimpleLLM(ChatCompletionSettings()).add_user_msg(q_prompt).ask()
             logger.info(f'[RepoV2Metric] answer question {i + 1}')

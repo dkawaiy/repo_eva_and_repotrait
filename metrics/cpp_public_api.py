@@ -70,9 +70,18 @@ def enrich_public_headers(ctx):
         basename = Path(file).stem
         if (file, basename) in defined or set(Path(file).parts) & _INTERNAL:
             continue
-        declaration = re.compile(r'^\s*(?:class|struct)\s+' + re.escape(basename) + r'\b[^;{]*\{')
+        declaration = re.compile(r'^\s*(?:class|struct)\s+(?:[A-Z0-9_]+\s+)*' + re.escape(basename) + r'\b')
         source = lines(file)
-        start = next((i for i, line in enumerate(source) if declaration.match(line)), None)
+        start = None
+        for i, line in enumerate(source):
+            if not declaration.match(line):
+                continue
+            window = '\n'.join(source[i:min(len(source), i + 6)])
+            brace_pos = window.find('{')
+            semi_pos = window.find(';')
+            if brace_pos != -1 and (semi_pos == -1 or brace_pos < semi_pos):
+                start = i
+                break
         if start is None:
             continue
         with tempfile.TemporaryDirectory(prefix='cpp-header-') as folder:
@@ -175,7 +184,8 @@ def enrich_public_headers(ctx):
             members[scope][r['name'], r.get('signature', '()')] = (r, function)
 
     for scope, r in types.items():
-        declaration = text(r, cap=1)
+        header_window = text(r, cap=6)
+        declaration = header_window.split('{', 1)[0]
         base = re.search(r':\s*public\s+([A-Za-z_][\w:]*)', declaration)
         if base:
             base_name = base[1]
