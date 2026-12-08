@@ -109,7 +109,8 @@ class EvaContext:
     output_path: str  # 中间产物存储路径
     lang: LangEnum  # 语言类型
 
-    def __init__(self, repo: str, lang: LangEnum, doc_path: str, resource_path: str, output_path: str):
+    def __init__(self, repo: str, lang: LangEnum, doc_path: str, resource_path: str, output_path: str,
+                 langs: Optional[List[LangEnum]] = None):
         self.repo = repo
         self.doc_path = doc_path
         os.makedirs(self.doc_path, exist_ok=True)
@@ -118,6 +119,7 @@ class EvaContext:
         self.output_path = output_path
         os.makedirs(self.output_path, exist_ok=True)
         self.lang = lang
+        self.langs = list(langs) if langs else [lang]
         self.detected_langs = [lang]
 
     # 软件的函数调用图，用法：

@@ -13,7 +13,7 @@ from .file_helper import resolve_archive
 
 import re
 from threading import Lock
-from typing import Dict, List
+from typing import Dict, List, Optional, Sequence, Union
 from sentence_transformers import SentenceTransformer
 import numpy as np
 
@@ -58,6 +58,78 @@ class LangEnum(_Lang, Enum):
             if lang.render == render:
                 return lang
         raise ValueError(f'Invalid language: {render}')
+
+    @classmethod
+    def from_any(cls, value: Union[str, 'LangEnum']) -> 'LangEnum':
+        if isinstance(value, cls):
+            return value
+        if not isinstance(value, str):
+            raise ValueError(f'Invalid language: {value!r}')
+        key = value.strip().lower()
+        if not key:
+            raise ValueError('Language must not be empty')
+        alias_map = {
+            'c/c++': cls.cpp,
+            'cpp': cls.cpp,
+            'c++': cls.cpp,
+            'c': cls.cpp,
+            'rust': cls.rust,
+            'rs': cls.rust,
+            'javascript': cls.javascript,
+            'js': cls.javascript,
+            'typescript': cls.typescript,
+            'ts': cls.typescript,
+            'arkts': cls.arkts,
+            'ets': cls.arkts,
+        }
+        if key in alias_map:
+            return alias_map[key]
+        for lang in cls:
+            if key in (lang.render.lower(), lang.markdown.lower(), lang.cli.lower()):
+                return lang
+        raise ValueError(f'Invalid or unsupported language: {value!r}')
+
+
+def normalize_languages(
+    language: Union[str, LangEnum, Sequence[Union[str, LangEnum]], None] = None,
+    languages: Optional[Sequence[Union[str, LangEnum]]] = None,
+) -> List[LangEnum]:
+    """Normalize single or multi-language input into an order-preserving deduplicated LangEnum list."""
+    if languages is not None:
+        if isinstance(languages, (str, bytes)):
+            raw_items: Sequence[Union[str, LangEnum]] = [languages]
+        else:
+            raw_items = list(languages)
+        if not raw_items:
+            raise ValueError('languages must not be empty')
+    else:
+        if language is None:
+            raise ValueError('language must not be empty')
+        if isinstance(language, (str, LangEnum)):
+            raw_items = [language]
+        elif isinstance(language, Sequence) and not isinstance(language, (bytes, bytearray)):
+            raw_items = list(language)
+            if not raw_items:
+                raise ValueError('language list must not be empty')
+        else:
+            raise ValueError(f'Invalid language specification: {language!r}')
+
+    result: List[LangEnum] = []
+    seen_cli = set()
+    for item in raw_items:
+        resolved = LangEnum.from_any(item)
+        if resolved.cli not in seen_cli:
+            seen_cli.add(resolved.cli)
+            result.append(resolved)
+    return result
+
+
+def languages_cache_key(langs: Sequence[LangEnum], auto_detect_hybrid: bool = False) -> str:
+    """Build a stable cache key separating single-language, auto-hybrid, and multi-language runs."""
+    normalized = normalize_languages(languages=langs)
+    if len(normalized) == 1:
+        return f'{normalized[0].render}+auto' if auto_detect_hybrid else normalized[0].render
+    return '+'.join(lang.render for lang in normalized)
 
 
 # 去除有向图中的环，对于每个环，删除rank值最小的节点的入边

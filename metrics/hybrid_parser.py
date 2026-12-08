@@ -50,6 +50,7 @@ def _scan_repo_files(resource_path: str) -> Dict[str, List[str]]:
     found: Dict[str, List[str]] = {
         'arkts': [],
         'ts': [],
+        'ts_dts': [],
         'js': [],
         'rs': [],
         'rs_crates': [],
@@ -70,7 +71,10 @@ def _scan_repo_files(resource_path: str) -> Dict[str, List[str]]:
             if lower == 'cargo.toml':
                 cargo_dirs.add(rel_root)
                 continue
-            if is_test_path(rel) or lower.endswith('.d.ts') or _BUILD_OR_CONFIG_RE.search(lower):
+            if is_test_path(rel) or _BUILD_OR_CONFIG_RE.search(lower):
+                continue
+            if lower.endswith('.d.ts'):
+                found['ts_dts'].append(rel)
                 continue
             if lower.endswith(_ETS_SUFFIXES):
                 found['arkts'].append(rel)
@@ -101,12 +105,35 @@ def _scan_repo_files(resource_path: str) -> Dict[str, List[str]]:
     return found
 
 
-def detect_hybrid_plan(resource_path: str, primary_lang: LangEnum) -> List[Tuple[LangEnum, str]]:
+def detect_hybrid_plan(
+    resource_path: str,
+    primary_lang: LangEnum,
+    explicit_langs: Optional[List[LangEnum]] = None,
+    auto_detect: bool = False,
+) -> List[Tuple[LangEnum, str]]:
     """Build an ordered list of (language, subdir_rel) sub-parser tasks.
 
-    Returns a 1-element list [(primary_lang, '')] for single-language repos so
-    callers can fall back to the exact single-language fast path with zero regression.
+    Behavior:
+    - When explicit_langs contains >= 2 distinct languages, strictly schedule ONLY
+      those requested languages in caller order (never auto-adding unrequested
+      languages).
+    - When only 1 language is requested and auto_detect is False (default), return
+      [(primary_lang, '')] so callers stay on the exact single-language fast path.
+    - When only 1 language is requested and auto_detect is True, discover secondary
+      mixed-stack languages present in the repository.
     """
+    req_langs: List[LangEnum] = []
+    seen_cli: Set[str] = set()
+    for item in (explicit_langs if explicit_langs else [primary_lang]):
+        if item.cli not in seen_cli:
+            seen_cli.add(item.cli)
+            req_langs.append(item)
+    primary = req_langs[0]
+
+    # Single-language deterministic fast path (default when auto_detect=False).
+    if len(req_langs) == 1 and not auto_detect:
+        return [(primary, '')]
+
     files = _scan_repo_files(resource_path)
     plan: List[Tuple[LangEnum, str]] = []
     seen: Set[Tuple[str, str]] = set()
@@ -118,29 +145,65 @@ def detect_hybrid_plan(resource_path: str, primary_lang: LangEnum) -> List[Tuple
             seen.add(key)
             plan.append((lang, norm_sub))
 
+    # Strict multi-language execution: scan ONLY the explicitly requested languages.
+    if len(req_langs) >= 2:
+        for req_lang in req_langs:
+            if req_lang == LangEnum.rust:
+                if files['rs_crates']:
+                    for crate_dir in files['rs_crates']:
+                        add(LangEnum.rust, crate_dir)
+                elif files['rs']:
+                    add(LangEnum.rust, '')
+                else:
+                    logger.warning(f'[HybridParser] requested Rust but no .rs/Cargo.toml found in {resource_path}; skipping')
+            elif req_lang == LangEnum.javascript:
+                if files['js']:
+                    add(LangEnum.javascript, '')
+                else:
+                    logger.warning(f'[HybridParser] requested JavaScript but no JS source files found in {resource_path}; skipping')
+            elif req_lang == LangEnum.arkts:
+                if files['arkts'] or files['ts']:
+                    add(LangEnum.arkts, '')
+                else:
+                    logger.warning(f'[HybridParser] requested ArkTS but no .ets/.ts source files found in {resource_path}; skipping')
+            elif req_lang == LangEnum.typescript:
+                if files['ts'] or files['ts_dts']:
+                    add(LangEnum.typescript, '')
+                else:
+                    logger.warning(f'[HybridParser] requested TypeScript but no .ts/.d.ts files found in {resource_path}; skipping')
+            elif req_lang == LangEnum.cpp:
+                if files['cpp'] or files['cpp_headers']:
+                    add(LangEnum.cpp, '')
+                else:
+                    logger.warning(f'[HybridParser] requested C/C++ but no C/C++ source/header files found in {resource_path}; skipping')
+            else:
+                add(req_lang, '')
+        return plan or [(primary, '')]
+
+    # Single-language with auto_detect=True: discover mixed-stack languages automatically.
     # 1. Primary language first.
-    if primary_lang == LangEnum.rust and files['rs_crates']:
+    if primary == LangEnum.rust and files['rs_crates']:
         for crate_dir in files['rs_crates']:
             add(LangEnum.rust, crate_dir)
     else:
-        add(primary_lang, '')
+        add(primary, '')
 
     # 2. Secondary Rust crates (e.g., ArkTS/TS/JS + Rust NAPI in library/src/main/rust).
-    if primary_lang != LangEnum.rust and files['rs_crates']:
+    if primary != LangEnum.rust and files['rs_crates']:
         for crate_dir in files['rs_crates']:
             add(LangEnum.rust, crate_dir)
 
     # 3. Secondary JS implementation alongside ArkTS or TS (e.g., lottie library/src/main/js, xml_js src/main/ets/*.js).
-    if primary_lang in (LangEnum.arkts, LangEnum.typescript) and files['js']:
+    if primary in (LangEnum.arkts, LangEnum.typescript) and files['js']:
         add(LangEnum.javascript, '')
 
     # 4. Secondary ArkTS alongside TS or JS.
-    if primary_lang in (LangEnum.typescript, LangEnum.javascript) and files['arkts']:
+    if primary in (LangEnum.typescript, LangEnum.javascript) and files['arkts']:
         add(LangEnum.arkts, '')
 
     # 5. Secondary C/C++ implementation alongside ArkTS/TS/JS/Rust (e.g., NAPI native bindings).
     # Guard against massive vendored C++ trees unless C/C++ is already primary.
-    if primary_lang != LangEnum.cpp and 0 < len(files['cpp']) <= 150:
+    if primary != LangEnum.cpp and 0 < len(files['cpp']) <= 150:
         add(LangEnum.cpp, '')
 
     return plan
@@ -205,7 +268,12 @@ class HybridParser(Metric):
         self.plan = plan
 
     def eva(self, ctx: EvaContext):
-        plan = self.plan or detect_hybrid_plan(ctx.resource_path, ctx.lang)
+        plan = self.plan or detect_hybrid_plan(
+            ctx.resource_path,
+            ctx.lang,
+            explicit_langs=getattr(ctx, 'langs', None),
+            auto_detect=False,
+        )
         if len(plan) == 1 and plan[0] == (ctx.lang, ''):
             _run_single_parser(ctx.lang, ctx)
             for node in ctx.func_iter():
@@ -235,7 +303,10 @@ class HybridParser(Metric):
                     and os.path.isfile(os.path.join(ctx.output_path, 'classes.jsonl'))):
                 sub_output = ctx.output_path
                 sub_resource = ctx.resource_path
-            elif sub_lang == LangEnum.javascript and sub_lang != ctx.lang and not sub_rel:
+            elif sub_lang == LangEnum.javascript and not sub_rel and len(plan) > 1:
+                if not files['js']:
+                    logger.warning(f'[HybridParser] no JavaScript source files found in {ctx.resource_path}; skipping')
+                    continue
                 # Mirror only JS files so Joern importCode() always picks JSSRC cleanly
                 # and preserves exact repo-root-relative filenames.
                 sub_resource = _create_filtered_mirror(

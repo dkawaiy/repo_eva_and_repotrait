@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import sys
+from typing import List, Optional
 import requests
 from loguru import logger
 
@@ -12,7 +13,7 @@ from metrics import EvaContext, CParser, FunctionMetric, ClazzMetric, ModuleMetr
     ModuleV2Metric, arktsParser, RustParser, RustFunctionMetric, RustClazzMetric, TSAnalyzer, ModuleV5Metric, \
     HybridParser, detect_hybrid_plan
 from metrics.metric import is_test_path
-from utils import LangEnum, post, resolve_archive
+from utils import LangEnum, languages_cache_key, post, resolve_archive
 from .vo import EvaResult, RAResult, RAStatus, RATask
 
 
@@ -62,9 +63,27 @@ def _hybrid_enabled() -> bool:
     return os.environ.get('HYBRID_PARSER', '1').strip().lower() not in ('0', 'false', 'no', 'off')
 
 
-def _parse_repository(ctx: EvaContext, lang: LangEnum):
-    if _hybrid_enabled():
-        plan = detect_hybrid_plan(ctx.resource_path, lang)
+def _resolve_effective_langs(resource_path: str, lang: LangEnum, langs: Optional[List[LangEnum]] = None) -> List[LangEnum]:
+    effective = list(langs) if langs else [lang]
+    if len(effective) == 1:
+        effective[0] = resolve_effective_lang(resource_path, effective[0])
+    return effective
+
+
+def _parse_repository(
+    ctx: EvaContext,
+    lang: LangEnum,
+    langs: Optional[List[LangEnum]] = None,
+    auto_detect_hybrid: bool = False,
+):
+    effective_langs = list(langs) if langs else [lang]
+    if _hybrid_enabled() and (len(effective_langs) >= 2 or auto_detect_hybrid):
+        plan = detect_hybrid_plan(
+            ctx.resource_path,
+            lang,
+            explicit_langs=effective_langs,
+            auto_detect=auto_detect_hybrid,
+        )
         if len(plan) > 1 or (len(plan) == 1 and plan[0] != (lang, '')):
             HybridParser(plan=plan).eva(ctx)
             return
@@ -80,6 +99,7 @@ def _parse_repository(ctx: EvaContext, lang: LangEnum):
         TSAnalyzer().eva(ctx)
     else:
         raise NotImplementedError(f'{lang} not supported')
+    ctx.detected_langs = [lang]
 
 
 def _generate_function_docs(ctx: EvaContext, lang: LangEnum):
@@ -110,11 +130,18 @@ def _generate_clazz_docs(ctx: EvaContext, lang: LangEnum):
             ClazzMetric().eva(ctx, signatures=other_sigs)
 
 
-def eva(ctx: EvaContext, lang: LangEnum):
-    lang = resolve_effective_lang(ctx.resource_path, lang)
+def eva(
+    ctx: EvaContext,
+    lang: LangEnum,
+    langs: Optional[List[LangEnum]] = None,
+    auto_detect_hybrid: bool = False,
+):
+    effective_langs = _resolve_effective_langs(ctx.resource_path, lang, langs)
+    lang = effective_langs[0]
     ctx.lang = lang
+    ctx.langs = effective_langs
     # 预处理，生成函数调用图、类调用图
-    _parse_repository(ctx, lang)
+    _parse_repository(ctx, lang, langs=effective_langs, auto_detect_hybrid=auto_detect_hybrid)
     # 生成软件目录结构，TODO：暂时不用了
     # StructureMetric().eva(ctx)
     # 生成函数文档 - 按节点所属语言分发（Rust 节点走增强版）
@@ -132,11 +159,19 @@ def eva(ctx: EvaContext, lang: LangEnum):
     RepoV2Metric().eva(ctx)
     mark_docs_complete(ctx)
 
-def eva_try(req: RATask,ctx:EvaContext,lang:LangEnum):
-    lang = resolve_effective_lang(ctx.resource_path, lang)
+def eva_try(
+    req: RATask,
+    ctx: EvaContext,
+    lang: LangEnum,
+    langs: Optional[List[LangEnum]] = None,
+    auto_detect_hybrid: bool = False,
+):
+    effective_langs = _resolve_effective_langs(ctx.resource_path, lang, langs)
+    lang = effective_langs[0]
     ctx.lang = lang
+    ctx.langs = effective_langs
     # 预处理，生成函数调用图、类调用图
-    _parse_repository(ctx, lang)
+    _parse_repository(ctx, lang, langs=effective_langs, auto_detect_hybrid=auto_detect_hybrid)
     # 生成软件目录结构，TODO：暂时不用了
     # StructureMetric().eva(ctx)
     # 生成函数文档
@@ -229,12 +264,14 @@ def eva_try(req: RATask,ctx:EvaContext,lang:LangEnum):
 
 def eva_with_response(req: RATask):
     try:
-        path = download_archive(req.repo, req.language)
-        lang = LangEnum.from_render(req.language)
-        ctx = EvaContext(repo=req.name, lang=lang, doc_path=os.path.join('docs', path),
+        langs = req.resolved_languages()
+        lang = langs[0]
+        cache_key = languages_cache_key(langs, auto_detect_hybrid=req.auto_detect_hybrid)
+        path = download_archive(req.repo, cache_key)
+        ctx = EvaContext(repo=req.name, lang=lang, langs=langs, doc_path=os.path.join('docs', path),
                          resource_path=os.path.join('resource', path),
                          output_path=os.path.join('output', path))
-        if not eva_try(req,ctx, lang):
+        if not eva_try(req, ctx, lang, langs=langs, auto_detect_hybrid=req.auto_detect_hybrid):
             return
         repo_doc = ctx.load_repo_doc()
         repo_doc = [repo_doc.model_dump()] if repo_doc is not None else []
@@ -243,7 +280,9 @@ def eva_with_response(req: RATask):
                          classes=list(map(lambda x: ctx.load_clazz_doc(x.signature).model_dump(),
                                           filter(lambda x: x.visible, ctx.clazz_iter()))),
                          modules=list(map(lambda x: x.model_dump(), ctx.load_module_docs())),
-                         repo=repo_doc)
+                         repo=repo_doc,
+                         languages=[item.render for item in langs],
+                         detected_languages=[item.render for item in (getattr(ctx, 'detected_langs', None) or [ctx.lang])])
 
         # 回调传结果，重试几次
         post(req.callback,
@@ -263,7 +302,7 @@ def eva_with_response(req: RATask):
 
 
 # 文档缓存版本：模块/仓库文档生成逻辑变化时递增，避免复用旧口径的文档。
-_DOC_CACHE_VERSION = 'issue32-40-docs-v6-hybrid'
+_DOC_CACHE_VERSION = 'issue32-40-docs-v7-hybrid-multilang'
 
 
 def _archive_cache_key(content: bytes, lang: str = '') -> str:

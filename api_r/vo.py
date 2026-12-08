@@ -5,6 +5,9 @@ import json
 from pydantic import BaseModel, Field, field_validator
 
 from core.model import DomainModel, SoftwareProfile
+from utils import normalize_languages
+
+RepoLanguageSpec = Union[str, List[str]]
 
 
 class TaskStatus(str, Enum):
@@ -28,11 +31,48 @@ class AutoProfileTaskRequest(BaseModel):
         True,
         description="features 为空且本地无同名模型时，是否允许用仓库文档冷启动；默认 true，显式 false 时禁用冷启动",
     )
-    repo_urls: List[Tuple[str, str]] = Field(..., min_length=1, description="一批软件仓库源码的地址列表以及软件对应语言")
+    repo_urls: List[Tuple[str, RepoLanguageSpec]] = Field(
+        ...,
+        min_length=1,
+        description="一批软件仓库源码的地址列表以及软件对应语言（支持单语言字符串或语言数组）",
+    )
+    auto_detect_hybrid: bool = Field(
+        False,
+        description="单语言输入时是否自动探测混合栈；默认 false（严格按所选语言扫描）",
+    )
     callback: Optional[str] = Field(
         None,
         description="任务完成后后端向该 URL POST",
     )
+
+    @field_validator("repo_urls", mode="before")
+    @classmethod
+    def _coerce_repo_urls(cls, value):
+        if not isinstance(value, list):
+            return value
+        normalized = []
+        for item in value:
+            if isinstance(item, dict):
+                url = item.get("url") if "url" in item else item.get("repo_url")
+                lang_spec = item.get("languages") if "languages" in item else item.get("language")
+                normalized.append((url, lang_spec))
+            else:
+                normalized.append(item)
+        return normalized
+
+    @field_validator("repo_urls", mode="after")
+    @classmethod
+    def _validate_repo_urls(cls, value: List[Tuple[str, RepoLanguageSpec]]):
+        cleaned: List[Tuple[str, RepoLanguageSpec]] = []
+        for idx, (repo_url, lang_spec) in enumerate(value):
+            if not isinstance(repo_url, str) or not repo_url.strip():
+                raise ValueError(f"repo_urls[{idx}][0] must be a non-empty URL string")
+            langs = normalize_languages(language=lang_spec)
+            if isinstance(lang_spec, list):
+                cleaned.append((repo_url.strip(), [lang.render for lang in langs]))
+            else:
+                cleaned.append((repo_url.strip(), langs[0].render))
+        return cleaned
 
 
 

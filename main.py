@@ -5,7 +5,7 @@ import click
 
 from metrics import EvaContext
 from api import eva
-from utils import LangEnum
+from utils import LangEnum, normalize_languages
 
 
 def response_with_gitbook(doc_path: str):
@@ -35,20 +35,28 @@ def response_with_gitbook(doc_path: str):
 @click.command()
 @click.argument('path', type=click.Path(exists=True))
 @click.option('--lang', default=LangEnum.cpp.cli,
-              type=click.Choice([LangEnum.cpp.cli, LangEnum.javascript.cli, LangEnum.arkts.cli, LangEnum.rust.cli], case_sensitive=False),
-              help='编程语言')
-def main(path, lang):
+              help='编程语言，支持单语言或逗号分隔多语言（如 arkts,rs / ArkTS,JavaScript）')
+@click.option('--auto-detect-hybrid/--no-auto-detect-hybrid', default=False,
+              help='单语言输入时是否自动探测混合栈（默认关闭）')
+def main(path, lang, auto_detect_hybrid):
+    raw_langs = [part.strip() for part in str(lang).split(',') if part.strip()]
+    try:
+        langs = normalize_languages(language=raw_langs)
+    except ValueError as exc:
+        raise click.BadParameter(str(exc), param_hint='--lang') from exc
+    primary_lang = langs[0]
+
     path = click.format_filename(path).rstrip(os.sep)
     basename = os.path.basename(path)
     # 移动到工作路径
     if path != os.path.join('resource', basename):
         shutil.copytree(path, os.path.join('resource', basename), dirs_exist_ok=True)
     # 初始化上下文
-    ctx = EvaContext(repo=basename, lang=LangEnum.from_cli(lang),
+    ctx = EvaContext(repo=basename, lang=primary_lang, langs=langs,
                      doc_path=os.path.join('docs', basename), resource_path=os.path.join('resource', basename),
                      output_path=os.path.join('output', basename))
     # 开始运行
-    eva(ctx, LangEnum.from_cli(lang))
+    eva(ctx, primary_lang, langs=langs, auto_detect_hybrid=auto_detect_hybrid)
     # 生成gitbook输出
     response_with_gitbook(os.path.join('docs', basename))
     # 清扫工作路径

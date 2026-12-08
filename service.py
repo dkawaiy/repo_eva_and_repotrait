@@ -43,7 +43,7 @@ async def profile_batch_endpoint(request: Request, background_tasks: BackgroundT
     body_str = body_bytes.decode()
     logger.info(f'[Service] profile_batch raw request: {body_str}')
     try:
-        req = AutoProfileTaskRequest.parse_raw(body_str)
+        req = AutoProfileTaskRequest.model_validate_json(body_str)
     except ValidationError as e:
         logger.error(f'[Service] profile_batch validation error: {e}')
         raise HTTPException(status_code=422, detail=str(e))

@@ -41,7 +41,7 @@ from utils_r.common import post
 #调用eva_try方法进行度量
 from api import eva,EvaResult
 from metrics import EvaContext
-from utils import LangEnum
+from utils import LangEnum, languages_cache_key, normalize_languages
 from api import download_archive
 
 
@@ -332,18 +332,21 @@ def _execute_auto_profile_task(
         # 维护一个软件名到 url 的映射，后续要用
         software_to_url = {}
         for idx, repo in enumerate(repos):
-            repo_url, repo_lang = repo
-            path = download_archive(repo_url, repo_lang)
-            lang = LangEnum.from_render(repo_lang)
+            repo_url, repo_lang_spec = repo
+            langs = normalize_languages(language=repo_lang_spec)
+            lang = langs[0]
+            cache_key = languages_cache_key(langs, auto_detect_hybrid=req.auto_detect_hybrid)
+            path = download_archive(repo_url, cache_key)
 
             ctx = EvaContext(
                 repo=path,
                 lang=lang,
+                langs=langs,
                 doc_path=os.path.join("docs", path),
                 resource_path=os.path.join("resource", path),
                 output_path=os.path.join("output", path),
             )
-            eva(ctx, lang)
+            eva(ctx, lang, langs=langs, auto_detect_hybrid=req.auto_detect_hybrid)
             repo_doc = ctx.load_repo_doc()
             repo_doc = [repo_doc.model_dump()] if repo_doc is not None else []
             data = EvaResult(
@@ -355,6 +358,8 @@ def _execute_auto_profile_task(
                 ),
                 modules=list(map(lambda x: x.model_dump(), ctx.load_module_docs())),
                 repo=repo_doc,
+                languages=[item.render for item in langs],
+                detected_languages=[item.render for item in (getattr(ctx, "detected_langs", None) or [ctx.lang])],
             ).model_dump()
             result_key = repo_url.split(".com/")[-1]
             metric_results[result_key] = data
