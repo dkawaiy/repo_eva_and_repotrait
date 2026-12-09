@@ -10,7 +10,7 @@ core/profiler.py
 """
 import hashlib
 import json
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing import Dict, List, Optional
 from loguru import logger
 
@@ -52,6 +52,14 @@ class ProfileDecision(BaseModel):
     standard_id: Optional[str] = None
     confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     reasoning: Optional[str] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _discard_matches_note(cls, value: object) -> object:
+        if isinstance(value, dict) and isinstance(value.get("matches_note"), str):
+            value = value.copy()
+            value.pop("matches_note")
+        return value
 
 
 class CompactProfileResponse(BaseModel):
