@@ -231,14 +231,14 @@ def _read_only_model_if_available(
     """
     if req.mode == "evolve":
         return None
-    if req.mode not in (None, "evaluate"):
+    if req.mode not in (None, "evaluate", "review"):
         return None
 
     if domain_model.features:
         # Request already carries a complete standard; no shared model state is read.
         return domain_model.model_copy(deep=True)
 
-    if req.mode == "evaluate":
+    if req.mode in ("evaluate", "review"):
         # Keep the existing structured error for an empty explicit standard.
         return None
 
@@ -290,7 +290,8 @@ def _execute_auto_profile_task(
     try:
         # 前端可能只传名称/版本而丢失 features；优先用同名的本地模型兜底，绝不把它当空模型冷启动。
         # evaluate 是显式的“按标准评估”，不能用本地文件替换用户传入的空标准，必须直接报错。
-        if not domain_model.features and req.mode != "evaluate":
+        review_only = req.mode == "review"
+        if not domain_model.features and req.mode not in ("evaluate", "review"):
             persisted = _load_persisted_model(domain_model.name)
             if persisted is not None:
                 logger.warning(
@@ -299,7 +300,7 @@ def _execute_auto_profile_task(
                 )
                 domain_model = persisted
 
-        evaluate_only = req.mode == "evaluate" or (req.mode is None and bool(domain_model.features))
+        evaluate_only = req.mode in ("evaluate", "review") or (req.mode is None and bool(domain_model.features))
         if evaluate_only and not domain_model.features:
             return AutoProfileTaskResult_t(
                 id=req.id,
@@ -410,6 +411,18 @@ def _execute_auto_profile_task(
         # 聚合未匹配特征
         unmapped_features = _aggregate_unmapped_features(first_pass_profiles)
         logger.info(f"[Service] batch unmapped feature count: {len(unmapped_features)}")
+        candidate_model = None
+        if review_only and unmapped_features:
+            proposal = domain_model.model_copy(deep=True)
+            synthetic_profile = SoftwareProfile(software_name="__batch__", unmapped_features=unmapped_features)
+            try:
+                if Evolver(domain_model=proposal).evolve(synthetic_profile, persist=False):
+                    _verify_preserved_features(domain_model, proposal)
+                    if _feature_signature(domain_model) != _feature_signature(proposal):
+                        _ensure_version_advances(domain_model, proposal)
+                        candidate_model = proposal
+            except Exception as error:
+                logger.warning("[Service] candidate model was not generated: {}", type(error).__name__)
         # 如果有未匹配特征，则演化模型并重新画像
         evolve_applied = False
         if unmapped_features and not evaluate_only:
@@ -450,6 +463,7 @@ def _execute_auto_profile_task(
             profiles=profiles,
             metric_results=metric_results,
             evolved_domain_model=None if evaluate_only else domain_model,
+            candidate_domain_model=candidate_model,
         )
     except Exception:
         if mutating and model_files_before is not None:
@@ -477,7 +491,8 @@ def auto_profile_task_worker(req: AutoProfileTaskRequest) -> None:
 
     if req.callback:
         try:
-            post(req.callback, content=result.model_dump_json(indent=2, exclude_none=False))
+            omit = {"candidate_domain_model"} if result.candidate_domain_model is None else None
+            post(req.callback, content=result.model_dump_json(indent=2, exclude_none=False, exclude=omit))
         except Exception as e:
             logger.error(f"[Service] callback failed: id={req.id}, err={e}")
 

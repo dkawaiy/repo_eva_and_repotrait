@@ -58,7 +58,7 @@ class Evolver:
         # 领域模型演化输出较长，不限制端到端 deadline
         self.llm = SimpleLLM(ChatCompletionSettings(), request_deadline=None)
 
-    def evolve(self, profile: SoftwareProfile) -> bool:
+    def evolve(self, profile: SoftwareProfile, *, persist: bool = True) -> bool:
         """
         根据软件画像的未映射功能列表，执行领域模型的演化。
         这是该类的核心入口点。
@@ -115,11 +115,11 @@ class Evolver:
         changed = self._apply_decisions(decisions)
 
         if changed:
-            # 更新模型版本并保存
             self._update_model_version()
-            model_path = Path(f"models/{self.model.name}_domain_model.json")
-            self.model.save_model(model_path)
-            logger.success(f"Domain model '{self.model.name}' has evolved. New version: {self.model.version}. Saved to {model_path}")
+            if persist:
+                model_path = Path(f"models/{self.model.name}_domain_model.json")
+                self.model.save_model(model_path)
+                logger.success(f"Domain model '{self.model.name}' has evolved. New version: {self.model.version}. Saved to {model_path}")
         else:
             logger.info("No changes were applied to the domain model after evaluation.")
 

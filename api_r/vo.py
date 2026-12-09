@@ -24,8 +24,8 @@ class AutoProfileTaskRequest(BaseModel):
 
     id: str = Field(..., description="任务 ID（由调用方生成，用于幂等与查询）")
     domain_model: Union[str, dict] = Field(..., description="领域模型JSON格式文本或对象")
-    mode: Optional[Literal["evaluate", "evolve"]] = Field(
-        None, description="evaluate 固定标准且严格只读；evolve 允许演化。省略时非空标准固定，空标准依 allow_bootstrap 决定是否冷启动",
+    mode: Optional[Literal["evaluate", "evolve", "review"]] = Field(
+        None, description="evaluate 按固定标准评估，evolve 直接演化，review 只生成待确认的候选模型",
     )
     allow_bootstrap: bool = Field(
         True,
@@ -110,6 +110,7 @@ class AutoProfileTaskResult_t(BaseModel):
     profiles: dict[str, SoftwareProfile] = Field(default_factory=dict, description="画像结果（最终版本）")
     metric_results: dict[str, dict] = Field(default_factory=dict, description="按软件标识索引的度量结果")
     evolved_domain_model: Optional[DomainModel] = Field(None, description="最终领域模型（可能未变更）")
+    candidate_domain_model: Optional[DomainModel] = Field(None, description="待平台用户确认的候选模型")
 
 class InputDocRef(BaseModel):
     """单个输入文档的引用信息：用于把 doc_url 与 profiles 内 software_name 对齐。"""
