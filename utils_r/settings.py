@@ -1,7 +1,7 @@
 import os
 from concurrent.futures.thread import ThreadPoolExecutor
 from enum import Enum
-from typing import Any
+from typing import Any, Optional
 
 from decouple import config
 from loguru import logger
@@ -33,6 +33,7 @@ class ChatCompletionSettings:
     request_timeout: int = config('MODEL_TIMEOUT', cast=int, default=60)
     model: str = config('MODEL')
     temperature: float = config('MODEL_TEMPERATURE', cast=float, default=0)
+    seed: Optional[int] = config('MODEL_SEED', default='', cast=lambda value: int(value) if value.strip() else None)
     language: str = config('MODEL_LANGUAGE', default='Chinese')
     history_max: int = config('HISTORY_MAX', cast=int, default=-1)
 

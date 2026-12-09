@@ -4,7 +4,7 @@ from typing import Callable, Dict, Any, Optional
 
 from httpx import ReadTimeout
 from loguru import logger
-from openai import OpenAI, Stream
+from openai import NOT_GIVEN, OpenAI, Stream
 from openai.types.chat import ChatCompletionChunk
 
 from .settings import ChatCompletionSettings
@@ -46,6 +46,7 @@ class SimpleLLM:
                 model=self._setting.model,
                 messages=self._history,
                 temperature=self._setting.temperature,
+                seed=self._setting.seed if self._setting.seed is not None else NOT_GIVEN,
                 stream=True,
                 stream_options={'include_usage': True}
             )
@@ -120,6 +121,7 @@ class ToolsLLM(SimpleLLM):
                 model=self._setting.model,
                 messages=self._history,
                 temperature=self._setting.temperature,
+                seed=self._setting.seed if self._setting.seed is not None else NOT_GIVEN,
                 tools=self._tools
             )
             logger.info(

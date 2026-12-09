@@ -5,7 +5,7 @@ from typing import Callable, Optional
 
 from httpx import ReadTimeout
 from loguru import logger
-from openai import OpenAI, Stream
+from openai import NOT_GIVEN, OpenAI, Stream
 from openai.types.chat import ChatCompletionChunk
 
 from .settings import ChatCompletionSettings, ProjectSettings
@@ -78,6 +78,7 @@ class SimpleLLM:
                         model=self._setting.model,
                         messages=self._history,
                         temperature=self._setting.temperature,
+                        seed=self._setting.seed if self._setting.seed is not None else NOT_GIVEN,
                         stream=True,
                         max_tokens=self._setting.max_output_tokens,
                         extra_body={"enable_thinking": False},
@@ -175,6 +176,7 @@ class ToolsLLM(SimpleLLM):
                 model=self._setting.model,
                 messages=self._history,
                 temperature=self._setting.temperature,
+                seed=self._setting.seed if self._setting.seed is not None else NOT_GIVEN,
                 max_tokens=self._setting.max_output_tokens,
                 tools=self._tools
             )

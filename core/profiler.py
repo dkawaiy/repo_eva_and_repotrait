@@ -199,6 +199,8 @@ class Profiler:
             "confidence_threshold": CONFIDENCE_THRESHOLD,
             "system_prompt": profiler_prompts.SYSTEM_PROMPT,
         }
+        if ChatCompletionSettings.seed is not None:
+            payload["seed"] = ChatCompletionSettings.seed
         encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
