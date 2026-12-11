@@ -8,6 +8,10 @@ from loguru import logger
 from openai import NOT_GIVEN, OpenAI, Stream
 from openai.types.chat import ChatCompletionChunk
 
+from evaluation_cancellation import (
+    cancellable_model_call, cancellable_semaphore, check_evaluation_stop,
+)
+
 from .settings import ChatCompletionSettings, ProjectSettings
 
 
@@ -66,13 +70,15 @@ class SimpleLLM:
             return True
         return getattr(error, 'status_code', None) in {408, 409, 429, 500, 502, 503, 504}
 
+    @cancellable_model_call
     def ask(self, post_processor: Callable[[str], str] = None) -> str:
         self._add_language_msg()
         attempts = max(1, self._setting.max_attempts)
         for attempt in range(1, attempts + 1):
             response = None
             try:
-                with _LLM_SEMAPHORE:
+                with cancellable_semaphore(_LLM_SEMAPHORE):
+                    check_evaluation_stop()
                     started_at = time.monotonic()
                     response = self._llm.chat.completions.create(
                         model=self._setting.model,
@@ -113,6 +119,7 @@ class SimpleLLM:
         finish_reason = None
 
         for chunk in response:
+            check_evaluation_stop()
             if self._request_deadline is not None:
                 elapsed = time.monotonic() - started_at
                 if elapsed > self._request_deadline:
@@ -152,6 +159,7 @@ class SimpleLLM:
             )
         return answer_content
 
+    @cancellable_model_call
     def add_file(self, path: str):
         try:
             # TODO file-extract 可能是qwen-long专用
@@ -170,6 +178,7 @@ class ToolsLLM(SimpleLLM):
         self._toolsMap = tools_map
         super().__init__(setting)
 
+    @cancellable_model_call
     def ask(self, post_processor: Callable[[str], str] = None) -> str:
         try:
             response = self._llm.chat.completions.create(

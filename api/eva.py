@@ -14,6 +14,7 @@ from metrics import EvaContext, CParser, FunctionMetric, ClazzMetric, ModuleMetr
     HybridParser, detect_hybrid_plan
 from metrics.metric import is_test_path
 from utils import LangEnum, languages_cache_key, post, resolve_archive
+from evaluation_cancellation import check_evaluation_stop, interruptible_request
 from .vo import EvaResult, RAResult, RAStatus, RATask
 
 
@@ -76,6 +77,7 @@ def _parse_repository(
     langs: Optional[List[LangEnum]] = None,
     auto_detect_hybrid: bool = False,
 ):
+    check_evaluation_stop()
     effective_langs = list(langs) if langs else [lang]
     if _hybrid_enabled() and (len(effective_langs) >= 2 or auto_detect_hybrid):
         plan = detect_hybrid_plan(
@@ -257,6 +259,7 @@ def eva_try(
                               result=data.model_dump_json()).model_dump_json(
                  exclude_none=True, exclude_unset=True))
         return 0
+    check_evaluation_stop()
     # /tools/hcl 走 eva_try 而不是 eva()，这里也必须写完整标记，否则每次都会重建文档。
     mark_docs_complete(ctx)
     return 1
@@ -271,8 +274,10 @@ def eva_with_response(req: RATask):
         ctx = EvaContext(repo=req.name, lang=lang, langs=langs, doc_path=os.path.join('docs', path),
                          resource_path=os.path.join('resource', path),
                          output_path=os.path.join('output', path))
+        check_evaluation_stop()
         if not eva_try(req, ctx, lang, langs=langs, auto_detect_hybrid=req.auto_detect_hybrid):
             return
+        check_evaluation_stop()
         repo_doc = ctx.load_repo_doc()
         repo_doc = [repo_doc.model_dump()] if repo_doc is not None else []
         data = EvaResult(functions=list(map(lambda x: ctx.function_result(x.signature),
@@ -325,6 +330,7 @@ def mark_docs_complete(ctx: EvaContext) -> None:
 
 # 下载仓库
 def download_archive(repo: str, lang: str = '') -> str:
+    check_evaluation_stop()
     if repo.startswith('file://'):
         repo = repo[7:]
         if os.path.exists(repo) and os.path.isfile(repo):
@@ -334,12 +340,18 @@ def download_archive(repo: str, lang: str = '') -> str:
         else:
             raise FileNotFoundError(repo)
     else:
-        response = requests.get(repo)
-        if response.status_code == 403:
-            raise Exception(response.text)
-        logger.info(f'fetch repo {response.status_code} {len(response.content)}')
-        content = response.content
+        with requests.Session() as session, interruptible_request(session.close):
+            with session.get(repo, stream=True, timeout=(10, 30)) as response:
+                if response.status_code == 403:
+                    raise Exception(response.text)
+                archive_data = bytearray()
+                for chunk in response.iter_content(chunk_size=64 * 1024):
+                    check_evaluation_stop()
+                    archive_data.extend(chunk)
+                logger.info(f'fetch repo {response.status_code} {len(archive_data)}')
+                content = bytes(archive_data)
 
+    check_evaluation_stop()
     archive = resolve_archive(content)
     if archive is None:
         raise ValueError('unsupported archive format')

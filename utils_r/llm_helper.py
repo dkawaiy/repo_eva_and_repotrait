@@ -7,6 +7,8 @@ from loguru import logger
 from openai import NOT_GIVEN, OpenAI, Stream
 from openai.types.chat import ChatCompletionChunk
 
+from evaluation_cancellation import cancellable_model_call, check_evaluation_stop
+
 from .settings import ChatCompletionSettings
 
 
@@ -39,6 +41,7 @@ class SimpleLLM:
                           "You can write with some English words in the analysis and description "
                           "to enhance the document's readability because you do not need to translate the function name or variable name into the target language.\n")
 
+    @cancellable_model_call
     def ask(self, post_processor: Callable[[str], str] = None) -> str:
         try:
             self._add_language_msg()
@@ -67,6 +70,7 @@ class SimpleLLM:
         thinking_content = ''
         answer_content = ''
         for chunk in response:
+            check_evaluation_stop()
             if chunk.choices:
                 delta = chunk.choices[0].delta
                 if delta and delta.content:
@@ -97,6 +101,7 @@ class SimpleLLM:
 
         return answer_content
 
+    @cancellable_model_call
     def add_file(self, path: str):
         try:
             # TODO file-extract 可能是qwen-long专用
@@ -115,6 +120,7 @@ class ToolsLLM(SimpleLLM):
         self._toolsMap = tools_map
         super().__init__(setting)
 
+    @cancellable_model_call
     def ask(self, post_processor: Callable[[str], str] = None) -> str:
         try:
             response = self._llm.chat.completions.create(

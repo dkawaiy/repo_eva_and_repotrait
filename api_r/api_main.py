@@ -42,6 +42,7 @@ from utils_r.common import post
 from api import eva,EvaResult
 from metrics import EvaContext
 from utils import LangEnum, languages_cache_key, normalize_languages
+from evaluation_cancellation import EvaluationStopped, check_evaluation_stop
 from api import download_archive
 
 
@@ -446,6 +447,7 @@ def _execute_auto_profile_task(
         profiles = {software_to_url.get(k, k): v for k, v in profiles.items()}
 
         # evaluate 模式严格只读：不保存、不归档、不演化；evolve 才允许新增功能点。
+        check_evaluation_stop()
         if not evaluate_only:
             _verify_preserved_features(original_model, domain_model)
             if original_model is not None and original_model.features:
@@ -454,6 +456,7 @@ def _execute_auto_profile_task(
             domain_model.save_model(_canonical_model_path(domain_model.name))
             _archive_model_snapshot(domain_model, task_id=req.id, stage="output")
 
+        check_evaluation_stop()
         return AutoProfileTaskResult_t(
             id=req.id,
             status=TaskStatus.succeeded,
@@ -465,7 +468,7 @@ def _execute_auto_profile_task(
             evolved_domain_model=None if evaluate_only else domain_model,
             candidate_domain_model=candidate_model,
         )
-    except Exception:
+    except (Exception, EvaluationStopped):
         if mutating and model_files_before is not None:
             try:
                 _restore_model_files(domain_model.name, model_files_before)
@@ -486,6 +489,7 @@ def auto_profile_task_worker(req: AutoProfileTaskRequest) -> None:
     """FastAPI BackgroundTasks 的 worker：执行任务、落盘，并按需回调。"""
     logger.info(f"[Service] /profile/batch receive task: {req.model_dump_json()}")
     result = run_auto_profile_task(req)
+    check_evaluation_stop()
     path = persist_task_result(result)#这是一个同步函数，直接落盘后续查询即可，无需担心回调时序问题
     logger.info(f"[Service] task result persisted: id={req.id}, path={path}")
 

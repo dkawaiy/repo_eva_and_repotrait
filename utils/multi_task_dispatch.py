@@ -3,13 +3,16 @@ from __future__ import annotations
 import sys
 import uuid
 from collections import deque, defaultdict
-from concurrent.futures import as_completed
+from concurrent.futures import as_completed, wait
+from contextvars import copy_context
 from concurrent.futures.thread import ThreadPoolExecutor
 from typing import List, TypeVar, Any
 
 import networkx as nx
 from loguru import logger
 from typing_extensions import Callable, Optional
+
+from evaluation_cancellation import check_evaluation_stop, has_evaluation_context
 
 P = TypeVar("P")
 
@@ -70,15 +73,30 @@ class TaskDispatcher:
             raise ValueError("Graph is not acyclic")
         groups = reverse_topo(self._tasks)
         logger.debug(f'[TaskDispatcher] split {len(self._tasks)} tasks into {len(groups)} groups')
-        for i, g in enumerate(groups):
-            futures = {self._pool.submit(task.f, *task.args): task for task in g}
-            for future in as_completed(futures):
-                try:
-                    future.result()
-                except Exception as e:
-                    logger.exception(f"Task {futures[future]} failed with exception!")
-                    raise e
-            logger.debug(f'[TaskDispatcher] finished group {i + 1}, size: {len(g)}')
+        for i, group in enumerate(groups):
+            check_evaluation_stop()
+            futures = {}
+            try:
+                for task in group:
+                    check_evaluation_stop()
+                    future = self._pool.submit(copy_context().run, self._run_task, task)
+                    futures[future] = task
+                for future in as_completed(futures):
+                    check_evaluation_stop()
+                    try:
+                        future.result()
+                    except Exception:
+                        logger.exception(f"Task {futures[future]} failed with exception!")
+                        raise
+            finally:
+                if has_evaluation_context():
+                    wait([future for future in futures if not future.cancel()])
+            logger.debug(f'[TaskDispatcher] finished group {i + 1}, size: {len(group)}')
+
+    @staticmethod
+    def _run_task(task):
+        check_evaluation_stop()
+        return task.f(*task.args)
 
 
 # 获取有向图的逆拓扑排序

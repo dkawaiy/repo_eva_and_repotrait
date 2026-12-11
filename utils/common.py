@@ -7,6 +7,8 @@ from functools import reduce
 
 import networkx as nx
 import requests
+
+from evaluation_cancellation import check_evaluation_stop
 from loguru import logger
 
 from .file_helper import resolve_archive
@@ -146,11 +148,12 @@ def remove_cycle(callgraph: nx.DiGraph):
 def post(url: str, content: str, retry: int = 5):
     err = None
     while retry > 0:
+        check_evaluation_stop()
         retry -= 1
         try:
             res = requests.post(url,
                                 data=content,
-                                headers={'Content-Type': 'application/json'})
+                                headers={'Content-Type': 'application/json'}, timeout=(5, 20))
             logger.info(f'requests send, status:{res.status_code}, message:{res.text}')
             return
         except Exception as e:

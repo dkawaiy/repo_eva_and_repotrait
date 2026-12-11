@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Any
 
 import requests
+
+from evaluation_cancellation import check_evaluation_stop
 from loguru import logger
 
 
@@ -25,11 +27,12 @@ def post(url: str, content: Any, retry: int = 5):
     err = None
     payload = _json_payload(content)
     while retry > 0:
+        check_evaluation_stop()
         retry -= 1
         try:
             res = requests.post(url,
                                 data=payload,
-                                headers={'Content-Type': 'application/json'})
+                                headers={'Content-Type': 'application/json'}, timeout=(5, 20))
             logger.info(f'Callback request sent to {url}, status:{res.status_code}, reason:{res.reason}, message:{res.text}')
             if res.status_code >= 400:
                 err = Exception(f'HTTP {res.status_code}: {res.text}')
