@@ -160,7 +160,7 @@ class arktsParser(Metric):
                     # 每次运行前覆盖
                     shutil.copyfile(src, dst)
                     subprocess.run([
-                        'npx', 'ts-node', '/arkanalyzer/arkts_parse.ts',
+                        'npx', 'ts-node', '--transpile-only', '/arkanalyzer/arkts_parse.ts',
                         pjoin('/root',ctx.resource_path),
                         pjoin('/root',ctx.output_path)
                     ], cwd='/arkanalyzer', check=True)
